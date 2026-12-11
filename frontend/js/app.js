@@ -1,0 +1,365 @@
+/**
+ * Main Application Controller:
+ * - Google Identity Services (GIS) & Local Dev Authentication
+ * - SPA Router across 5 views
+ * - Reusable Account Create/Edit Modal
+ * - Toast notifications & live Analytics Pipeline indicator
+ */
+
+import { api } from './api.js';
+import { escapeHtml, formatMonth } from './format.js';
+import { renderOverviewView } from './views/overview.js';
+import { renderEntryView } from './views/entry.js';
+import { renderAccountsView } from './views/accounts.js';
+import { renderYearlyView } from './views/yearly.js';
+import { renderSystemView } from './views/system.js';
+
+const state = {
+  authConfig: null,
+  user: null,
+  bundle: null,
+  accountsData: null,
+  route: 'overview',
+  routeParams: {},
+};
+
+function toast(message, type = 'success') {
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast toast-${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    setTimeout(() => el.remove(), 220);
+  }, 4200);
+}
+
+function showAuthError(msg) {
+  const el = document.getElementById('auth-error');
+  if (!msg) {
+    el.classList.add('hidden');
+    el.textContent = '';
+  } else {
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+}
+
+function setupGoogleSignIn(clientId) {
+  const slot = document.getElementById('google-btn-slot');
+  const note = document.getElementById('google-unconfigured-note');
+  slot.innerHTML = '';
+
+  if (!clientId) {
+    note.classList.remove('hidden');
+    return;
+  }
+  note.classList.add('hidden');
+
+  const tryInit = (attempts = 0) => {
+    if (window.google && window.google.accounts && window.google.accounts.id) {
+      window.google.accounts.id.initialize({
+        client_id: clientId,
+        callback: async (response) => {
+          showAuthError('');
+          try {
+            const res = await api.loginGoogle(response.credential);
+            state.user = res.user;
+            await enterApp();
+          } catch (err) {
+            showAuthError(err.message || 'Falha no login com Google.');
+          }
+        },
+      });
+      window.google.accounts.id.renderButton(slot, {
+        theme: 'outline',
+        size: 'large',
+        width: 340,
+        text: 'signin_with',
+        shape: 'rectangular',
+        locale: 'pt-BR',
+      });
+    } else if (attempts < 25) {
+      setTimeout(() => tryInit(attempts + 1), 200);
+    } else {
+      slot.innerHTML =
+        '<p class="auth-hint">Não foi possível carregar o script do Google Sign-In (verifique conexão com accounts.google.com).</p>';
+    }
+  };
+  tryInit();
+}
+
+function showAuthScreen() {
+  document.getElementById('app-shell').classList.add('hidden');
+  document.getElementById('auth-screen').classList.remove('hidden');
+
+  const cfg = state.authConfig || {};
+  document.getElementById('auth-gcp-project').textContent = cfg.gcp_project || 'annular-haven-371112';
+  document.getElementById('auth-db-label').textContent =
+    cfg.database && cfg.database.mode === 'gcp_cloud' ? 'Cloud Firestore' : 'Firestore Compat (Local)';
+
+  setupGoogleSignIn(cfg.google_client_id);
+
+  const devBox = document.getElementById('dev-login-section');
+  if (cfg.dev_auth_bypass) {
+    devBox.classList.remove('hidden');
+    document.getElementById('dev-login-email').textContent = cfg.default_dev_email || 'viniciusmayer@gmail.com';
+  } else {
+    devBox.classList.add('hidden');
+  }
+}
+
+function updateTopbarUser() {
+  const u = state.user;
+  if (!u) return;
+  document.getElementById('user-name').textContent = u.name || u.email;
+  document.getElementById('user-email').textContent = u.email;
+  const avatar = document.getElementById('user-avatar');
+  const initials = document.getElementById('user-initials');
+  if (u.picture) {
+    avatar.src = u.picture;
+    avatar.classList.remove('hidden');
+    initials.classList.add('hidden');
+  } else {
+    avatar.classList.add('hidden');
+    initials.classList.remove('hidden');
+    const parts = (u.name || u.email).split(/\s+/);
+    initials.textContent = (parts[0][0] + (parts[1] ? parts[1][0] : '')).toUpperCase();
+  }
+}
+
+function updatePipelinePill() {
+  const pillText = document.getElementById('pipeline-pill-text');
+  const lastRun = state.bundle && state.bundle.pipeline_meta && state.bundle.pipeline_meta.last_run;
+  if (lastRun) {
+    const latestMonth = state.bundle.overview && state.bundle.overview.latest_month;
+    pillText.textContent = `Análises: ${lastRun.duration_ms}ms • ${latestMonth ? formatMonth(latestMonth) : ''}`;
+  } else {
+    pillText.textContent = 'Análises prontas';
+  }
+}
+
+async function refreshAll() {
+  const [bundle, accountsData] = await Promise.all([
+    api.getAnalyticsBundle(),
+    api.listAccounts(true),
+  ]);
+  state.bundle = bundle;
+  state.accountsData = accountsData;
+  updatePipelinePill();
+}
+
+function openModal(title, bodyHtml) {
+  document.getElementById('modal-title').textContent = title;
+  document.getElementById('modal-body').innerHTML = bodyHtml;
+  document.getElementById('modal-backdrop').classList.remove('hidden');
+}
+
+function closeModal() {
+  document.getElementById('modal-backdrop').classList.add('hidden');
+}
+
+function openAccountModal(existingAcct = null, onSaved = null) {
+  const categories = (state.accountsData && state.accountsData.categories) || [
+    'Imóveis',
+    'Previdência',
+    'Renda Variável',
+    'Renda Fixa & Tesouro',
+    'Caixa & Liquidez',
+    'Benefícios',
+    'Cripto & Moedas',
+    'Passivos & Dívidas',
+    'Outros',
+  ];
+  const isEdit = Boolean(existingAcct);
+  openModal(
+    isEdit ? `Editar Conta — ${existingAcct.label}` : 'Nova Conta',
+    `
+      <form id="account-modal-form">
+        <div class="form-grid">
+          <div>
+            <label class="field-label" for="m-inst">Instituição *</label>
+            <input type="text" id="m-inst" required style="width:100%;" value="${escapeHtml(existingAcct ? existingAcct.institution : '')}" placeholder="Ex: Nubank, BTG Pactual, Itaú" />
+          </div>
+          <div>
+            <label class="field-label" for="m-type">Tipo / Subconta</label>
+            <input type="text" id="m-type" style="width:100%;" value="${escapeHtml(existingAcct ? existingAcct.account_type : '')}" placeholder="Ex: Ações, Caixinhas, CC, FII" />
+          </div>
+          <div class="form-full">
+            <label class="field-label" for="m-cat">Categoria</label>
+            <select id="m-cat" style="width:100%;">
+              ${categories
+                .map(
+                  (c) =>
+                    `<option value="${escapeHtml(c)}" ${existingAcct && existingAcct.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+          <div class="form-full" style="display:flex; flex-wrap:wrap; gap:16px;">
+            <label class="checkbox-row">
+              <input type="checkbox" id="m-active" ${!existingAcct || existingAcct.is_active ? 'checked' : ''} />
+              Conta ativa
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="m-liquid" ${existingAcct && existingAcct.is_liquid ? 'checked' : ''} />
+              Liquidez imediata
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="m-liability" ${existingAcct && existingAcct.is_liability ? 'checked' : ''} />
+              Passivo / Dívida
+            </label>
+          </div>
+          <div class="form-full">
+            <label class="field-label" for="m-notes">Notas</label>
+            <input type="text" id="m-notes" style="width:100%;" value="${escapeHtml(existingAcct ? existingAcct.notes : '')}" placeholder="Opcional" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="m-cancel">Cancelar</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? 'Salvar Alterações' : 'Criar Conta'}</button>
+        </div>
+      </form>
+    `
+  );
+
+  document.getElementById('m-cancel').addEventListener('click', closeModal);
+  document.getElementById('account-modal-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = {
+      institution: document.getElementById('m-inst').value.trim(),
+      account_type: document.getElementById('m-type').value.trim(),
+      category: document.getElementById('m-cat').value,
+      is_active: document.getElementById('m-active').checked,
+      is_liquid: document.getElementById('m-liquid').checked,
+      is_liability: document.getElementById('m-liability').checked,
+      notes: document.getElementById('m-notes').value.trim(),
+    };
+    try {
+      if (isEdit) {
+        await api.updateAccount(existingAcct.id, payload);
+        toast('Conta atualizada e análises recalculadas.', 'success');
+      } else {
+        await api.createAccount(payload);
+        toast('Conta criada com sucesso!', 'success');
+      }
+      closeModal();
+      if (onSaved) await onSaved();
+    } catch (err) {
+      toast(err.message || 'Erro ao salvar conta.', 'error');
+    }
+  });
+}
+
+async function navigate(route, params = {}) {
+  state.route = route;
+  state.routeParams = params;
+  window.history.replaceState(null, '', `#${route}`);
+  window.scrollTo({ top: 0, behavior: 'instant' });
+
+  document.querySelectorAll('.nav-tab').forEach((tab) => {
+    tab.classList.toggle('active', tab.dataset.route === route);
+  });
+
+  const main = document.getElementById('main-content');
+  const ctx = {
+    bundle: state.bundle,
+    accountsData: state.accountsData,
+    authConfig: state.authConfig,
+    refreshAll,
+    navigate,
+    toast,
+    openAccountModal,
+    params,
+  };
+
+  if (route === 'overview') {
+    renderOverviewView(main, ctx);
+  } else if (route === 'entry') {
+    await renderEntryView(main, ctx);
+  } else if (route === 'accounts') {
+    await renderAccountsView(main, ctx);
+  } else if (route === 'yearly') {
+    renderYearlyView(main, ctx);
+  } else if (route === 'system') {
+    renderSystemView(main, ctx);
+  } else {
+    renderOverviewView(main, ctx);
+  }
+}
+
+async function enterApp() {
+  document.getElementById('auth-screen').classList.add('hidden');
+  document.getElementById('app-shell').classList.remove('hidden');
+  updateTopbarUser();
+
+  try {
+    await refreshAll();
+    const initialHash = (window.location.hash || '#overview').replace('#', '');
+    const valid = ['overview', 'entry', 'accounts', 'yearly', 'system'];
+    await navigate(valid.includes(initialHash) ? initialHash : 'overview');
+  } catch (err) {
+    if (err.status === 401) {
+      state.user = null;
+      showAuthScreen();
+    } else {
+      toast(err.message || 'Erro ao carregar dados.', 'error');
+    }
+  }
+}
+
+function bindGlobalEvents() {
+  document.querySelectorAll('.nav-tab').forEach((tab) => {
+    tab.addEventListener('click', () => navigate(tab.dataset.route));
+  });
+
+  document.getElementById('brand-home-link').addEventListener('click', (e) => {
+    e.preventDefault();
+    navigate('overview');
+  });
+
+  document.getElementById('btn-pipeline-pill').addEventListener('click', () => navigate('system'));
+
+  document.getElementById('btn-logout').addEventListener('click', async () => {
+    await api.logout();
+    state.user = null;
+    showAuthScreen();
+    toast('Sessão encerrada.', 'success');
+  });
+
+  document.getElementById('btn-dev-login').addEventListener('click', async () => {
+    showAuthError('');
+    try {
+      const email = state.authConfig && state.authConfig.default_dev_email;
+      const res = await api.loginDev(email, 'Eleonor Vinicius');
+      state.user = res.user;
+      await enterApp();
+    } catch (err) {
+      showAuthError(err.message || 'Erro no login local.');
+    }
+  });
+
+  document.getElementById('modal-close').addEventListener('click', closeModal);
+  document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeModal();
+  });
+}
+
+async function bootstrap() {
+  bindGlobalEvents();
+  try {
+    state.authConfig = await api.getAuthConfig();
+    if (state.authConfig.authenticated && state.authConfig.user) {
+      state.user = state.authConfig.user;
+      await enterApp();
+    } else {
+      showAuthScreen();
+    }
+  } catch (err) {
+    showAuthScreen();
+    showAuthError('Não foi possível conectar ao servidor backend.');
+  }
+}
+
+bootstrap();
