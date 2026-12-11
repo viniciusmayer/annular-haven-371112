@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Capital — Gestão Patrimonial | Eleonor &amp; Vinicius</title>
+  <meta name="description" content="Aplicação web para acompanhamento mensal de patrimônio, evolução de saldos, estatísticas automáticas e projeções financeiras." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/styles.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <!-- Auth Gate -->
+  <section id="auth-screen" class="auth-screen hidden" aria-label="Autenticação">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <div>
+          <p class="auth-eyebrow">GESTÃO PATRIMONIAL</p>
+          <h1 class="auth-title">Capital</h1>
+        </div>
+      </div>
+
+      <p class="auth-subtitle">
+        Acompanhamento mensal de contas, patrimônio líquido consolidado e estatísticas automatizadas.
+      </p>
+
+      <div id="auth-error" class="alert alert-error hidden" role="alert"></div>
+
+      <div id="google-signin-container" class="google-signin-box">
+        <div id="google-btn-slot"></div>
+        <p id="google-unconfigured-note" class="auth-hint hidden">
+          Para ativar o login Google OAuth em produção, configure a variável de ambiente
+          <code>GOOGLE_CLIENT_ID</code> com o Client ID do projeto GCP <code id="auth-gcp-project">annular-haven-371112</code>.
+        </p>
+      </div>
+
+      <div id="dev-login-section" class="dev-login-box hidden">
+        <div class="divider"><span>ou acesso local de desenvolvimento</span></div>
+        <button id="btn-dev-login" type="button" class="btn btn-primary btn-full">
+          Entrar como <span id="dev-login-email">viniciusmayer@gmail.com</span>
+        </button>
+        <p class="auth-footnote">
+          Disponível apenas com <code>DEV_AUTH_BYPASS=true</code> e restrito à lista de e-mails autorizados (<code>ALLOWED_EMAILS</code>).
+        </p>
+      </div>
+
+      <div class="auth-meta">
+        <span>NoSQL: <strong id="auth-db-label">Firestore</strong></span>
+        <span>•</span>
+        <span>Acesso restrito por conta Google</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Application Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <a href="#overview" class="brand-link" id="brand-home-link">
+            <span class="brand-mark" aria-hidden="true">C</span>
+            <span class="brand-text">
+              <strong>Capital</strong>
+              <small>Eleonor &amp; Vinicius</small>
+            </span>
+          </a>
+
+          <nav class="main-nav" aria-label="Navegação principal">
+            <button type="button" class="nav-tab active" data-route="overview" id="nav-overview">Visão Geral</button>
+            <button type="button" class="nav-tab" data-route="entry" id="nav-entry">Lançamento Mensal</button>
+            <button type="button" class="nav-tab" data-route="accounts" id="nav-accounts">Contas &amp; Matriz</button>
+            <button type="button" class="nav-tab" data-route="yearly" id="nav-yearly">Anual &amp; Projeções</button>
+            <button type="button" class="nav-tab" data-route="system" id="nav-system">Importar &amp; Rotinas</button>
+          </nav>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="pipeline-pill" id="btn-pipeline-pill" title="Ver histórico das rotinas analíticas pós-gravação">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="pipeline-pill-text">Análises atualizadas</span>
+          </button>
+
+          <div class="user-menu">
+            <img id="user-avatar" class="user-avatar hidden" alt="Foto do usuário" />
+            <div id="user-initials" class="user-initials" aria-hidden="true">EV</div>
+            <div class="user-info">
+              <span id="user-name" class="user-name">Usuário</span>
+              <span id="user-email" class="user-email"></span>
+            </div>
+            <button type="button" id="btn-logout" class="btn btn-ghost btn-sm" title="Sair">Sair</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main id="main-content" class="main-content" aria-live="polite">
+      <div class="loading-state">
+        <div class="spinner"></div>
+        <p>Carregando dados patrimoniais...</p>
+      </div>
+    </main>
+  </div>
+
+  <!-- Reusable Modal -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="modal-title" class="modal-title"></h2>
+        <button type="button" id="modal-close" class="btn-icon" aria-label="Fechar">&times;</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

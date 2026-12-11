@@ -1,0 +1,90 @@
+/**
+ * Thin REST API client with cookie credentials and structured error handling.
+ */
+
+export class ApiError extends Error {
+  constructor(message, status, detail = null) {
+    super(message);
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+async function request(path, options = {}) {
+  const { body, headers = {}, isFormData = false, ...rest } = options;
+  const fetchHeaders = { ...headers };
+  let fetchBody = body;
+
+  if (body !== undefined && !isFormData) {
+    fetchHeaders['Content-Type'] = 'application/json';
+    fetchBody = JSON.stringify(body);
+  }
+
+  const resp = await fetch(path, {
+    credentials: 'same-origin',
+    headers: fetchHeaders,
+    body: fetchBody,
+    ...rest,
+  });
+
+  let data = null;
+  const contentType = resp.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    data = await resp.json();
+  }
+
+  if (!resp.ok) {
+    const msg = (data && (data.detail || data.message)) || `Erro HTTP ${resp.status}`;
+    throw new ApiError(msg, resp.status, data);
+  }
+  return data;
+}
+
+export const api = {
+  // Auth
+  getAuthConfig: () => request('/api/auth/config'),
+  loginGoogle: (credential) => request('/api/auth/google', { method: 'POST', body: { credential } }),
+  loginDev: (email, name) => request('/api/auth/dev-login', { method: 'POST', body: { email, name } }),
+  logout: () => request('/api/auth/logout', { method: 'POST' }),
+
+  // Materialized Analytics (read-only from NoSQL analytics collection)
+  getAnalyticsBundle: () => request('/api/analytics/bundle'),
+  recomputeAnalytics: () => request('/api/analytics/recompute', { method: 'POST' }),
+
+  // Accounts
+  listAccounts: (includeInactive = true) =>
+    request(`/api/accounts?include_inactive=${includeInactive}`),
+  createAccount: (payload) => request('/api/accounts', { method: 'POST', body: payload }),
+  updateAccount: (id, payload) =>
+    request(`/api/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),
+  deleteAccount: (id) =>
+    request(`/api/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Monthly Snapshots
+  listSnapshots: () => request('/api/snapshots'),
+  getSnapshot: (month) => request(`/api/snapshots/${encodeURIComponent(month)}`),
+  upsertSnapshot: (month, payload) =>
+    request(`/api/snapshots/${encodeURIComponent(month)}`, { method: 'PUT', body: payload }),
+  patchSingleBalance: (month, accountId, value) =>
+    request(`/api/snapshots/${encodeURIComponent(month)}/entry`, {
+      method: 'PATCH',
+      body: { account_id: accountId, value },
+    }),
+  deleteSnapshot: (month) =>
+    request(`/api/snapshots/${encodeURIComponent(month)}`, { method: 'DELETE' }),
+
+  // Yearly Records
+  upsertYearlyRecord: (year, payload) =>
+    request(`/api/snapshots/yearly/${year}`, { method: 'PUT', body: payload }),
+
+  // Import / Export
+  importXlsx: (file, replaceExisting = false) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request(`/api/data/import/xlsx?replace_existing=${replaceExisting}`, {
+      method: 'POST',
+      body: fd,
+      isFormData: true,
+    });
+  },
+};

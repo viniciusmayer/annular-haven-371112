@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.pytest_cache/
+data/firestore_local/
+data/.session_secret
+*.xlsx
+.DS_Store
