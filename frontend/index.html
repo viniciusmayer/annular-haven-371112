@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Capital — Gestão Patrimonial | Eleonor &amp; Vinicius</title>
-  <meta name="description" content="Aplicação web para acompanhamento mensal de patrimônio, evolução de saldos, estatísticas automáticas e projeções financeiras." />
+  <meta name="description" content="Aplicação web para acompanhamento mensal e anual de patrimônio, evolução de saldos, estatísticas automáticas e projeções financeiras." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet" />
@@ -24,7 +24,7 @@
       </div>
 
       <p class="auth-subtitle">
-        Acompanhamento mensal de contas, patrimônio líquido consolidado e estatísticas automatizadas.
+        Acompanhamento mensal e anual de patrimônio consolidado, gestão de lançamentos e estatísticas automatizadas.
       </p>
 
       <div id="auth-error" class="alert alert-error hidden" role="alert"></div>
@@ -60,7 +60,7 @@
     <header class="topbar">
       <div class="topbar-inner">
         <div class="topbar-left">
-          <a href="#overview" class="brand-link" id="brand-home-link">
+          <a href="#home" class="brand-link" id="brand-home-link">
             <span class="brand-mark" aria-hidden="true">C</span>
             <span class="brand-text">
               <strong>Capital</strong>
@@ -69,16 +69,44 @@
           </a>
 
           <nav class="main-nav" aria-label="Navegação principal">
-            <button type="button" class="nav-tab active" data-route="overview" id="nav-overview">Visão Geral</button>
-            <button type="button" class="nav-tab" data-route="entry" id="nav-entry">Lançamento Mensal</button>
-            <button type="button" class="nav-tab" data-route="accounts" id="nav-accounts">Contas &amp; Matriz</button>
-            <button type="button" class="nav-tab" data-route="yearly" id="nav-yearly">Anual &amp; Projeções</button>
-            <button type="button" class="nav-tab" data-route="system" id="nav-system">Importar &amp; Rotinas</button>
+            <button type="button" class="nav-tab active" data-route="home" id="nav-home">Início</button>
+
+            <div class="nav-dropdown" data-group="monthly">
+              <button type="button" class="nav-tab nav-dropdown-trigger" id="nav-monthly" aria-haspopup="true" aria-expanded="false">
+                Mensal <span class="nav-caret" aria-hidden="true">▾</span>
+              </button>
+              <div class="nav-dropdown-menu" role="menu">
+                <button type="button" class="nav-dropdown-item" data-route="monthly-entries" id="nav-monthly-entries" role="menuitem">
+                  <strong>Lançamentos</strong>
+                  <small>Pesquisar, incluir, editar e remover meses e contas</small>
+                </button>
+                <button type="button" class="nav-dropdown-item" data-route="monthly-analytics" id="nav-monthly-analytics" role="menuitem">
+                  <strong>Analítico</strong>
+                  <small>Evolução mensal, composição, metas e matriz</small>
+                </button>
+              </div>
+            </div>
+
+            <div class="nav-dropdown" data-group="annual">
+              <button type="button" class="nav-tab nav-dropdown-trigger" id="nav-annual" aria-haspopup="true" aria-expanded="false">
+                Anual <span class="nav-caret" aria-hidden="true">▾</span>
+              </button>
+              <div class="nav-dropdown-menu" role="menu">
+                <button type="button" class="nav-dropdown-item" data-route="annual-entries" id="nav-annual-entries" role="menuitem">
+                  <strong>Lançamentos</strong>
+                  <small>Pesquisar, incluir, editar e remover registros anuais</small>
+                </button>
+                <button type="button" class="nav-dropdown-item" data-route="annual-analytics" id="nav-annual-analytics" role="menuitem">
+                  <strong>Analítico</strong>
+                  <small>Evolução histórica (2010+), CAGR e previsões</small>
+                </button>
+              </div>
+            </div>
           </nav>
         </div>
 
         <div class="topbar-right">
-          <button type="button" class="pipeline-pill" id="btn-pipeline-pill" title="Ver histórico das rotinas analíticas pós-gravação">
+          <button type="button" class="pipeline-pill" id="btn-pipeline-pill" title="Importar planilha e ver histórico das rotinas analíticas pós-gravação">
             <span class="status-dot" aria-hidden="true"></span>
             <span id="pipeline-pill-text">Análises atualizadas</span>
           </button>

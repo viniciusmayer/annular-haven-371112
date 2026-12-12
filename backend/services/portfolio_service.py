@@ -234,12 +234,21 @@ class PortfolioService:
         )
         return True, run
 
-    # ---- Yearly History ----
+    # ---- Yearly History (independent Annual Entries) ----
+
+    def list_yearly_records(self) -> list[dict[str, Any]]:
+        docs = self.store.list_docs(COL_YEARLY)
+        docs.sort(key=lambda d: int(d.get("year", 0)), reverse=True)
+        return docs
+
+    def get_yearly_record(self, year: int) -> dict[str, Any] | None:
+        return self.store.get_doc(COL_YEARLY, str(year))
 
     def upsert_yearly_record(
         self, payload: YearlyRecordUpsert, actor: str = "user"
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         doc_id = str(payload.year)
+        existing = self.store.get_doc(COL_YEARLY, doc_id)
         now = _utc_now_iso()
         doc = {
             "id": doc_id,
@@ -252,15 +261,32 @@ class PortfolioService:
             "adjustment": round(float(payload.adjustment), 2),
             "notes": payload.notes,
             "source": "manual",
+            "created_at": existing.get("created_at", now) if existing else now,
             "updated_at": now,
+            "updated_by": actor,
         }
         self.store.set_doc(COL_YEARLY, doc_id, doc)
+        event = "yearly_record_updated" if existing else "yearly_record_created"
         run = self.analytics.recompute(
-            trigger_event="yearly_record_upserted",
+            trigger_event=event,
             triggered_by=actor,
             target_ref=doc_id,
         )
         return doc, run
+
+    def delete_yearly_record(
+        self, year: int, actor: str = "user"
+    ) -> tuple[bool, dict[str, Any] | None]:
+        doc_id = str(year)
+        existed = self.store.delete_doc(COL_YEARLY, doc_id)
+        if not existed:
+            return False, None
+        run = self.analytics.recompute(
+            trigger_event="yearly_record_deleted",
+            triggered_by=actor,
+            target_ref=doc_id,
+        )
+        return True, run
 
     # ---- Analytics Read Helpers (Reads only materialized NoSQL docs!) ----
 

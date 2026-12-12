@@ -1,10 +1,13 @@
 """
 Event-driven Post-Write Analytics & Statistical Engine.
 
-Every mutation to accounts, monthly snapshots, or yearly history automatically
-triggers `AnalyticsEngine.recompute(...)`, which computes all KPIs, time series,
-allocations, statistical metrics, forecasts, and per-account stats, and
-materializes them into the `analytics` NoSQL collection.
+Monthly snapshots (`monthly_snapshots`) and Annual entries (`yearly_history`)
+are treated as two distinct, independent concepts:
+  - Monthly analytics compute from `monthly_snapshots` + `accounts`.
+  - Annual analytics compute independently from `yearly_history`.
+  - The Home overview surfaces highlights from BOTH concepts side by side.
+
+Every mutation automatically triggers `AnalyticsEngine.recompute(...)`.
 """
 
 from __future__ import annotations
@@ -24,7 +27,6 @@ COL_ACCOUNTS = "accounts"
 COL_SNAPSHOTS = "monthly_snapshots"
 COL_YEARLY = "yearly_history"
 COL_ANALYTICS = "analytics"
-COL_ANALYTICS_RUNS = "analytics_runs"
 
 
 def _utc_now_iso() -> str:
@@ -55,7 +57,6 @@ def _month_index(ym: str) -> int:
 
 
 def _linear_regression(xs: list[float], ys: list[float]) -> tuple[float, float]:
-    """Return (slope, intercept) via ordinary least squares."""
     n = len(xs)
     if n < 2:
         return (0.0, ys[-1] if ys else 0.0)
@@ -77,8 +78,8 @@ class AnalyticsEngine:
         self.birth_year = birth_year if birth_year is not None else settings.birth_year
 
     def ensure_materialized(self) -> None:
-        """If analytics collection is empty on startup, run an initial materialization."""
-        if self.store.get_doc(COL_ANALYTICS, "overview") is None:
+        doc = self.store.get_doc(COL_ANALYTICS, "overview")
+        if doc is None or "yearly_summary" not in doc:
             self.recompute(
                 trigger_event="startup_bootstrap",
                 triggered_by="system",
@@ -91,7 +92,6 @@ class AnalyticsEngine:
         triggered_by: str = "system",
         target_ref: str = "",
     ) -> dict[str, Any]:
-        """Execute the full analytical & statistical pipeline and persist materialized docs."""
         t0 = time.perf_counter()
         executed_at = _utc_now_iso()
         run_id = uuid.uuid4().hex[:12]
@@ -108,22 +108,19 @@ class AnalyticsEngine:
             key=lambda s: s["month"],
         )
 
-        # 1. Build chronological monthly time series
+        # 1. Monthly domain analytics
         monthly_series = self._compute_monthly_series(snapshots, accounts_by_id)
-
-        # 2. Build unified yearly series (2010 -> latest)
-        yearly_series = self._compute_yearly_series(yearly_list, monthly_series)
-
-        # 3. Build current allocation (by category & institution)
         allocation = self._compute_allocation(snapshots, accounts_by_id)
-
-        # 4. Build per-account statistics & sparklines
         account_stats = self._compute_account_stats(snapshots, accounts_by_id)
 
-        # 5. Build executive overview & statistical summary
+        # 2. Annual domain analytics (strictly from yearly_history!)
+        yearly_series, yearly_summary = self._compute_yearly_analytics(yearly_list)
+
+        # 3. Unified overview combining Monthly + Annual summaries for Home & Monthly Analytic
         overview = self._compute_overview(
             monthly_series=monthly_series,
             yearly_series=yearly_series,
+            yearly_summary=yearly_summary,
             allocation=allocation,
             accounts_by_id=accounts_by_id,
             executed_at=executed_at,
@@ -142,12 +139,11 @@ class AnalyticsEngine:
             "duration_ms": duration_ms,
             "months_processed": len(monthly_series),
             "accounts_processed": len(accounts_by_id),
-            "yearly_records_processed": len(yearly_series),
+            "yearly_records_processed": len([y for y in yearly_series if not y.get("is_projection")]),
             "status": "success",
         }
         overview["last_analytics_run"] = run_record
 
-        # Maintain rolling log of recent pipeline runs inside pipeline_meta
         prev_meta = self.store.get_doc(COL_ANALYTICS, "pipeline_meta") or {}
         recent_runs: list[dict[str, Any]] = list(prev_meta.get("recent_runs", []))
         recent_runs.insert(0, run_record)
@@ -168,7 +164,6 @@ class AnalyticsEngine:
             ],
         }
 
-        # Persist all materialized analytical documents in a single batch
         self.store.batch_set(
             COL_ANALYTICS,
             {
@@ -183,6 +178,7 @@ class AnalyticsEngine:
                     "id": "yearly_series",
                     "updated_at": executed_at,
                     "count": len(yearly_series),
+                    "summary": yearly_summary,
                     "items": yearly_series,
                 },
                 "allocation": {
@@ -254,7 +250,6 @@ class AnalyticsEngine:
             if year not in year_first_totals:
                 year_first_totals[year] = total
 
-            # MoM delta
             mom_diff = None
             mom_pct = None
             if idx > 0:
@@ -262,16 +257,13 @@ class AnalyticsEngine:
                 mom_diff = total - prev_total
                 mom_pct = _safe_pct(total, prev_total)
 
-            # YTD delta: compare against prior year's last recorded month, or Jan/first month of current year
             ytd_base = year_end_totals.get(year - 1, year_first_totals[year])
             ytd_diff = total - ytd_base
             ytd_pct = _safe_pct(total, ytd_base)
 
-            # Cumulative since start of monthly series
             cum_diff = total - first_total
             cum_pct = _safe_pct(total, first_total)
 
-            # Moving averages
             recent_totals = [item["total"] for item in series] + [total]
             rolling_3m = sum(recent_totals[-3:]) / min(len(recent_totals), 3)
             rolling_6m = sum(recent_totals[-6:]) / min(len(recent_totals), 6)
@@ -296,6 +288,8 @@ class AnalyticsEngine:
                 "rolling_6m_avg": _round2(rolling_6m),
                 "rolling_12m_avg": _round2(rolling_12m),
                 "account_count": non_zero_count,
+                "notes": snap.get("notes", ""),
+                "source": snap.get("source", "manual"),
                 "category_totals": {
                     k: _round2(v) for k, v in sorted(category_totals.items())
                 },
@@ -308,59 +302,26 @@ class AnalyticsEngine:
 
         return series
 
-    def _compute_yearly_series(
+    def _compute_yearly_analytics(
         self,
         yearly_list: list[dict[str, Any]],
-        monthly_series: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """
-        Combine historical annual records (2010+) with live monthly snapshots.
-        For years present in monthly_series, the latest recorded month of that year
-        is used as the live capital (while preserving any spreadsheet baseline/notes).
+        Compute annual analytics strictly from `yearly_history` documents
+        (independent of monthly snapshots).
         """
-        yearly_map: dict[int, dict[str, Any]] = {}
-        for rec in yearly_list:
-            yr = int(rec["year"])
-            yearly_map[yr] = {
-                "year": yr,
-                "capital": float(rec["capital"]),
-                "spreadsheet_capital": rec.get("spreadsheet_capital", float(rec["capital"])),
-                "assets": rec.get("assets"),
-                "liabilities": rec.get("liabilities"),
-                "adjustment": float(rec.get("adjustment", 0.0)),
-                "notes": rec.get("notes", ""),
-                "source": rec.get("source", "yearly_history"),
-            }
-
-        # Group monthly series by year and take the latest month per year
-        latest_by_year: dict[int, dict[str, Any]] = {}
-        for m in monthly_series:
-            yr = int(m["month"][:4])
-            latest_by_year[yr] = m
-
-        for yr, m_point in latest_by_year.items():
-            existing = yearly_map.get(yr, {})
-            yearly_map[yr] = {
-                "year": yr,
-                "capital": float(m_point["total"]),
-                "spreadsheet_capital": existing.get("spreadsheet_capital"),
-                "assets": float(m_point["assets"]),
-                "liabilities": float(m_point["liabilities"]),
-                "adjustment": float(existing.get("adjustment", 0.0)),
-                "notes": existing.get("notes", ""),
-                "source": f"monthly:{m_point['month']}",
-                "last_month": m_point["month"],
-            }
-
-        ordered_years = sorted(yearly_map.keys())
+        ordered = sorted(
+            [r for r in yearly_list if "year" in r and r.get("capital") is not None],
+            key=lambda r: int(r["year"]),
+        )
         rows: list[dict[str, Any]] = []
         diffs_so_far: list[float] = []
         pcts_so_far: list[float] = []
 
-        for idx, yr in enumerate(ordered_years):
-            rec = yearly_map[yr]
-            cap = rec["capital"]
-            adj = rec.get("adjustment", 0.0)
+        for idx, rec in enumerate(ordered):
+            yr = int(rec["year"])
+            cap = float(rec["capital"])
+            adj = float(rec.get("adjustment", 0.0) or 0.0)
             age = yr - self.birth_year
 
             diff = None
@@ -372,7 +333,7 @@ class AnalyticsEngine:
 
             if idx > 0:
                 prev_row = rows[idx - 1]
-                prev_cap = prev_row["capital"]
+                prev_cap = float(prev_row["capital"])
                 diff = cap - prev_cap - adj
                 pct = _safe_pct(prev_cap + diff, prev_cap)
 
@@ -384,7 +345,6 @@ class AnalyticsEngine:
                 if pcts_so_far:
                     pct_acc = sum(pcts_so_far) / len(pcts_so_far)
 
-                # Forecast for year N uses prior year's capital * (1 + prior year's % acc)
                 if prev_row.get("pct_acc") is not None:
                     forecast = prev_cap * (1.0 + prev_row["pct_acc"])
                     if abs(forecast) > 1e-6:
@@ -395,7 +355,6 @@ class AnalyticsEngine:
                     "year": yr,
                     "age": age,
                     "capital": _round2(cap),
-                    "spreadsheet_capital": _round2(rec.get("spreadsheet_capital")),
                     "assets": _round2(rec.get("assets")),
                     "liabilities": _round2(rec.get("liabilities")),
                     "adjustment": _round2(adj),
@@ -405,42 +364,121 @@ class AnalyticsEngine:
                     "pct_acc": _round4(pct_acc),
                     "forecast": _round2(forecast),
                     "pct_forecast": _round4(pct_forecast),
-                    "source": rec.get("source", ""),
-                    "last_month": rec.get("last_month"),
+                    "source": rec.get("source", "manual"),
                     "notes": rec.get("notes", ""),
+                    "updated_at": rec.get("updated_at"),
                     "is_projection": False,
                 }
             )
 
-        # Append next year's projection row (just like capital-yearly!)
+        next_proj_row = None
         if rows:
             last = rows[-1]
             next_year = last["year"] + 1
-            growth_rate = last.get("pct_acc") or 0.12
-            proj_cap = last["capital"] * (1.0 + growth_rate)
-            rows.append(
-                {
-                    "year": next_year,
-                    "age": next_year - self.birth_year,
-                    "capital": None,
-                    "spreadsheet_capital": None,
-                    "assets": None,
-                    "liabilities": None,
-                    "adjustment": 0.0,
-                    "diff": None,
-                    "avg_acc": last.get("avg_acc"),
-                    "pct": None,
-                    "pct_acc": last.get("pct_acc"),
-                    "forecast": _round2(proj_cap),
-                    "pct_forecast": None,
-                    "source": "projection",
-                    "last_month": None,
-                    "notes": "Projeção baseada na taxa média acumulada histórica",
-                    "is_projection": True,
-                }
-            )
+            growth_rate = last.get("pct_acc") if last.get("pct_acc") is not None else 0.12
+            proj_cap = float(last["capital"]) * (1.0 + growth_rate)
+            next_proj_row = {
+                "year": next_year,
+                "age": next_year - self.birth_year,
+                "capital": None,
+                "assets": None,
+                "liabilities": None,
+                "adjustment": 0.0,
+                "diff": None,
+                "avg_acc": last.get("avg_acc"),
+                "pct": None,
+                "pct_acc": last.get("pct_acc"),
+                "forecast": _round2(proj_cap),
+                "pct_forecast": None,
+                "source": "projection",
+                "notes": "Projeção baseada na taxa média anual acumulada",
+                "updated_at": None,
+                "is_projection": True,
+            }
+            rows.append(next_proj_row)
 
-        return rows
+        real_rows = [r for r in rows if not r["is_projection"]]
+        if not real_rows:
+            return rows, {
+                "total_years": 0,
+                "first_year": None,
+                "latest_year": None,
+                "latest_capital": 0.0,
+                "recent_years": [],
+            }
+
+        first_r = real_rows[0]
+        latest_r = real_rows[-1]
+        prev_r = real_rows[-2] if len(real_rows) >= 2 else None
+        span_years = max(1, latest_r["year"] - first_r["year"])
+
+        cagr = None
+        multiplier = None
+        if first_r["capital"] and first_r["capital"] > 0 and latest_r["capital"] > 0:
+            multiplier = latest_r["capital"] / first_r["capital"]
+            if len(real_rows) >= 2:
+                cagr = (latest_r["capital"] / first_r["capital"]) ** (1.0 / span_years) - 1.0
+
+        rows_with_diff = [r for r in real_rows if r["diff"] is not None]
+        best_year = max(rows_with_diff, key=lambda r: r["diff"], default=None)
+        worst_year = min(rows_with_diff, key=lambda r: r["diff"], default=None)
+        pos_years = sum(1 for r in rows_with_diff if r["diff"] > 0)
+        neg_years = sum(1 for r in rows_with_diff if r["diff"] < 0)
+        avg_annual_diff = statistics.mean([r["diff"] for r in rows_with_diff]) if rows_with_diff else 0.0
+        avg_annual_pct = statistics.mean([r["pct"] for r in rows_with_diff if r["pct"] is not None]) if rows_with_diff else 0.0
+        annual_volatility = (
+            statistics.stdev([r["pct"] for r in rows_with_diff if r["pct"] is not None])
+            if len([r for r in rows_with_diff if r["pct"] is not None]) >= 2
+            else 0.0
+        )
+
+        peak_yr = max(real_rows, key=lambda r: r["capital"])
+
+        summary = {
+            "total_years": len(real_rows),
+            "first_year": first_r["year"],
+            "first_age": first_r["age"],
+            "first_capital": first_r["capital"],
+            "latest_year": latest_r["year"],
+            "latest_age": latest_r["age"],
+            "latest_capital": latest_r["capital"],
+            "previous_year": prev_r["year"] if prev_r else None,
+            "previous_capital": prev_r["capital"] if prev_r else None,
+            "yoy_diff": latest_r["diff"],
+            "yoy_pct": latest_r["pct"],
+            "total_growth_abs": _round2(latest_r["capital"] - first_r["capital"]),
+            "total_growth_pct": _round4(_safe_pct(latest_r["capital"], first_r["capital"])),
+            "multiplier": _round2(multiplier),
+            "cagr_pct": _round4(cagr),
+            "avg_annual_diff": _round2(avg_annual_diff),
+            "avg_annual_pct": _round4(avg_annual_pct),
+            "annual_volatility_pct": _round4(annual_volatility),
+            "positive_years": pos_years,
+            "negative_years": neg_years,
+            "positive_ratio_pct": _round4(pos_years / len(rows_with_diff)) if rows_with_diff else 0.0,
+            "peak_year": peak_yr["year"],
+            "peak_capital": peak_yr["capital"],
+            "best_year": {
+                "year": best_year["year"],
+                "diff": best_year["diff"],
+                "pct": best_year["pct"],
+            }
+            if best_year
+            else None,
+            "worst_year": {
+                "year": worst_year["year"],
+                "diff": worst_year["diff"],
+                "pct": worst_year["pct"],
+            }
+            if worst_year
+            else None,
+            "next_forecast_year": next_proj_row["year"] if next_proj_row else None,
+            "next_forecast_capital": next_proj_row["forecast"] if next_proj_row else None,
+            "next_forecast_rate_pct": next_proj_row["pct_acc"] if next_proj_row else None,
+            "latest_pct_forecast": latest_r.get("pct_forecast"),
+            "recent_years": list(reversed(real_rows[-5:])),
+        }
+        return rows, summary
 
     def _compute_allocation(
         self,
@@ -509,8 +547,7 @@ class AnalyticsEngine:
             counts_map: dict[str, int],
         ) -> list[dict[str, Any]]:
             items = []
-            all_keys = set(cur_map.keys())
-            for k in all_keys:
+            for k in set(cur_map.keys()):
                 v = cur_map.get(k, 0.0)
                 if abs(v) < 1e-6:
                     continue
@@ -529,10 +566,15 @@ class AnalyticsEngine:
                         "account_count": counts_map.get(k, 0),
                     }
                 )
-            items.sort(key=lambda x: (-1 if x["is_liability"] else 0, abs(x["value"])), reverse=True)
-            # Put positive categories largest first, liabilities at end
-            positives = sorted([i for i in items if not i["is_liability"]], key=lambda x: x["value"], reverse=True)
-            negatives = sorted([i for i in items if i["is_liability"]], key=lambda x: x["value"])
+            positives = sorted(
+                [i for i in items if not i["is_liability"]],
+                key=lambda x: x["value"],
+                reverse=True,
+            )
+            negatives = sorted(
+                [i for i in items if i["is_liability"]],
+                key=lambda x: x["value"],
+            )
             return positives + negatives
 
         return {
@@ -571,7 +613,11 @@ class AnalyticsEngine:
         ):
             cur_val = float((latest.get("entries") or {}).get(acct_id, 0.0)) if latest else 0.0
             prev_val = float((prev.get("entries") or {}).get(acct_id, 0.0)) if prev else 0.0
-            val_12m = float((snap_12m.get("entries") or {}).get(acct_id, 0.0)) if snap_12m else None
+            val_12m = (
+                float((snap_12m.get("entries") or {}).get(acct_id, 0.0))
+                if snap_12m
+                else None
+            )
 
             peak_val = None
             peak_month = None
@@ -631,6 +677,7 @@ class AnalyticsEngine:
         self,
         monthly_series: list[dict[str, Any]],
         yearly_series: list[dict[str, Any]],
+        yearly_summary: dict[str, Any],
         allocation: dict[str, Any],
         accounts_by_id: dict[str, dict[str, Any]],
         executed_at: str,
@@ -650,6 +697,8 @@ class AnalyticsEngine:
                 "total_months": 0,
                 "active_accounts": sum(1 for a in accounts_by_id.values() if a.get("is_active")),
                 "total_accounts": len(accounts_by_id),
+                "recent_months": [],
+                "yearly_summary": yearly_summary,
                 "stats": {},
                 "milestones": [],
             }
@@ -659,7 +708,6 @@ class AnalyticsEngine:
         prev = monthly_series[-2] if len(monthly_series) >= 2 else None
         cur_total = float(latest["total"])
 
-        # 12-month lookback
         target_12m_idx = _month_index(latest["month"]) - 12
         base_12m = None
         best_dist = 999
@@ -671,12 +719,10 @@ class AnalyticsEngine:
         change_12m_diff = (cur_total - base_12m["total"]) if base_12m else None
         change_12m_pct = _safe_pct(cur_total, base_12m["total"]) if base_12m else None
 
-        # Peak & drawdown
         peak_pt = max(monthly_series, key=lambda x: x["total"])
         drawdown_abs = cur_total - peak_pt["total"]
         drawdown_pct = _safe_pct(cur_total, peak_pt["total"])
 
-        # MoM distributions
         mom_diffs = [pt["mom_diff"] for pt in monthly_series if pt["mom_diff"] is not None]
         mom_pcts = [pt["mom_pct"] for pt in monthly_series if pt["mom_pct"] is not None]
 
@@ -701,22 +747,11 @@ class AnalyticsEngine:
         neg_months = sum(1 for d in mom_diffs if d < 0)
         pos_ratio = (pos_months / len(mom_diffs)) if mom_diffs else 0.0
 
-        # CAGR (monthly span)
         span_months = max(1, _month_index(latest["month"]) - _month_index(first["month"]))
         cagr_monthly = None
         if first["total"] > 0 and cur_total > 0 and span_months >= 6:
             cagr_monthly = (cur_total / first["total"]) ** (12.0 / span_months) - 1.0
 
-        # CAGR since earliest yearly record (e.g. 2010)
-        real_years = [y for y in yearly_series if not y.get("is_projection") and y.get("capital")]
-        cagr_all_time = None
-        first_year_rec = real_years[0] if real_years else None
-        if first_year_rec and len(real_years) >= 2:
-            yr_span = max(1, real_years[-1]["year"] - first_year_rec["year"])
-            if first_year_rec["capital"] > 0 and cur_total > 0:
-                cagr_all_time = (cur_total / first_year_rec["capital"]) ** (1.0 / yr_span) - 1.0
-
-        # Linear regression trend over trailing 24 months (or all available)
         reg_window = monthly_series[-24:]
         xs = [float(_month_index(pt["month"])) for pt in reg_window]
         ys = [float(pt["total"]) for pt in reg_window]
@@ -725,7 +760,6 @@ class AnalyticsEngine:
         forecast_6m = slope * (last_x + 6) + intercept
         forecast_12m = slope * (last_x + 12) + intercept
 
-        # Milestones
         targets = [500_000, 750_000, 1_000_000, 1_250_000, 1_500_000, 2_000_000]
         milestones = []
         for t in targets:
@@ -747,6 +781,18 @@ class AnalyticsEngine:
             )
             if len(milestones) >= 4:
                 break
+
+        recent_months = [
+            {
+                "month": pt["month"],
+                "total": pt["total"],
+                "financial_net_worth": pt["financial_net_worth"],
+                "mom_diff": pt["mom_diff"],
+                "mom_pct": pt["mom_pct"],
+                "account_count": pt["account_count"],
+            }
+            for pt in reversed(monthly_series[-6:])
+        ]
 
         return {
             "updated_at": executed_at,
@@ -778,6 +824,8 @@ class AnalyticsEngine:
             "drawdown_abs": _round2(drawdown_abs),
             "drawdown_pct": _round4(drawdown_pct),
             "top_category": allocation["by_category"][0] if allocation.get("by_category") else None,
+            "recent_months": recent_months,
+            "yearly_summary": yearly_summary,
             "stats": {
                 "avg_monthly_diff": _round2(avg_mom_diff),
                 "median_monthly_diff": _round2(median_mom_diff),
@@ -785,9 +833,9 @@ class AnalyticsEngine:
                 "median_monthly_pct": _round4(median_mom_pct),
                 "monthly_volatility_pct": _round4(volatility_pct),
                 "cagr_monthly_pct": _round4(cagr_monthly),
-                "cagr_all_time_pct": _round4(cagr_all_time),
-                "first_yearly_year": first_year_rec["year"] if first_year_rec else None,
-                "first_yearly_capital": first_year_rec["capital"] if first_year_rec else None,
+                "cagr_all_time_pct": yearly_summary.get("cagr_pct"),
+                "first_yearly_year": yearly_summary.get("first_year"),
+                "first_yearly_capital": yearly_summary.get("first_capital"),
                 "positive_months": pos_months,
                 "negative_months": neg_months,
                 "positive_ratio_pct": _round4(pos_ratio),

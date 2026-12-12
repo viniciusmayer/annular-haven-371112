@@ -312,6 +312,61 @@ class CapitalAppTestCase(unittest.TestCase):
         self.assertEqual(json_resp.status_code, 200)
         self.assertEqual(len(json_resp.json()["monthly_snapshots"]), 74)
 
+        # Verify Monthly and Annual concepts remain independent (2025 yearly = 855881, Dec 2026 monthly = 968511.6)
+        yr_sum = bundle["yearly_series"]["summary"]
+        self.assertEqual(yr_sum["latest_year"], 2025)
+        self.assertAlmostEqual(yr_sum["latest_capital"], 855881.0, places=2)
+        self.assertEqual(yr_sum["next_forecast_year"], 2026)
+
+    def test_independent_yearly_crud_and_analytics(self) -> None:
+        self._login_dev()
+
+        # Create 2024 and 2025 annual records independently
+        r24 = self.client.put(
+            "/api/yearly/2024",
+            json={"year": 2024, "capital": 500000.0, "notes": "Fechamento 2024"},
+        )
+        self.assertEqual(r24.status_code, 200)
+        self.assertEqual(r24.json()["analytics_run"]["trigger_event"], "yearly_record_created")
+
+        r25 = self.client.put(
+            "/api/yearly/2025",
+            json={"year": 2025, "capital": 600000.0, "notes": "Meta superada"},
+        )
+        self.assertEqual(r25.status_code, 200)
+
+        # List with search & range filters
+        filtered = self.client.get("/api/yearly?search=Meta").json()
+        self.assertEqual(filtered["count"], 1)
+        self.assertEqual(filtered["items"][0]["year"], 2025)
+
+        # Verify yearly analytics materialized automatically (+20% YoY)
+        yr_analytics = self.client.get("/api/analytics/yearly").json()
+        self.assertEqual(yr_analytics["summary"]["latest_year"], 2025)
+        self.assertAlmostEqual(yr_analytics["summary"]["yoy_diff"], 100000.0)
+        self.assertAlmostEqual(yr_analytics["summary"]["yoy_pct"], 0.2)
+
+        # Update 2025 annual record
+        upd = self.client.put(
+            "/api/yearly/2025",
+            json={"year": 2025, "capital": 650000.0, "notes": "Revisado"},
+        )
+        self.assertEqual(upd.status_code, 200)
+        self.assertEqual(upd.json()["analytics_run"]["trigger_event"], "yearly_record_updated")
+        self.assertAlmostEqual(
+            self.client.get("/api/analytics/yearly").json()["summary"]["latest_capital"],
+            650000.0,
+        )
+
+        # Delete 2025 annual record -> latest_year reverts to 2024
+        dl = self.client.delete("/api/yearly/2025")
+        self.assertEqual(dl.status_code, 200)
+        self.assertEqual(dl.json()["analytics_run"]["trigger_event"], "yearly_record_deleted")
+        self.assertEqual(
+            self.client.get("/api/analytics/yearly").json()["summary"]["latest_year"],
+            2024,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
