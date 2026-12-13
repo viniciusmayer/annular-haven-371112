@@ -1,17 +1,18 @@
 /**
  * Main Application Controller:
  * - Google Identity Services (GIS) & Local Dev Authentication
- * - SPA Router across 5 views
- * - Reusable Account Create/Edit Modal
- * - Toast notifications & live Analytics Pipeline indicator
+ * - Navigation structure: Início | Mensal (Lançamentos / Analítico) | Anual (Lançamentos / Analítico)
+ *   + Pipeline/Import utility view via topbar status pill
+ * - Reusable Modals, Toasts & live Analytics Pipeline indicator
  */
 
 import { api } from './api.js';
 import { escapeHtml, formatMonth } from './format.js';
-import { renderOverviewView } from './views/overview.js';
-import { renderEntryView } from './views/entry.js';
-import { renderAccountsView } from './views/accounts.js';
-import { renderYearlyView } from './views/yearly.js';
+import { renderHomeView } from './views/home.js';
+import { renderMonthlyEntriesView } from './views/monthly_entries.js';
+import { renderMonthlyAnalyticsView } from './views/monthly_analytics.js';
+import { renderAnnualEntriesView } from './views/annual_entries.js';
+import { renderAnnualAnalyticsView } from './views/annual_analytics.js';
 import { renderSystemView } from './views/system.js';
 
 const state = {
@@ -19,9 +20,25 @@ const state = {
   user: null,
   bundle: null,
   accountsData: null,
-  route: 'overview',
+  route: 'home',
   routeParams: {},
 };
+
+const ROUTE_ALIASES = {
+  overview: 'home',
+  entry: 'monthly-entries',
+  accounts: 'monthly-analytics',
+  yearly: 'annual-analytics',
+};
+
+const VALID_ROUTES = [
+  'home',
+  'monthly-entries',
+  'monthly-analytics',
+  'annual-entries',
+  'annual-analytics',
+  'system',
+];
 
 function toast(message, type = 'success') {
   const container = document.getElementById('toast-container');
@@ -252,15 +269,32 @@ function openAccountModal(existingAcct = null, onSaved = null) {
   });
 }
 
-async function navigate(route, params = {}) {
+function closeAllDropdowns() {
+  document.querySelectorAll('.nav-dropdown.open').forEach((dd) => {
+    dd.classList.remove('open');
+    const trigger = dd.querySelector('.nav-dropdown-trigger');
+    if (trigger) trigger.setAttribute('aria-expanded', 'false');
+  });
+}
+
+function syncNavActive(route) {
+  document.getElementById('nav-home').classList.toggle('active', route === 'home');
+  document.getElementById('nav-monthly').classList.toggle('active', route.startsWith('monthly-'));
+  document.getElementById('nav-annual').classList.toggle('active', route.startsWith('annual-'));
+
+  document.querySelectorAll('.nav-dropdown-item').forEach((item) => {
+    item.classList.toggle('active', item.dataset.route === route);
+  });
+}
+
+async function navigate(rawRoute, params = {}) {
+  const route = ROUTE_ALIASES[rawRoute] || (VALID_ROUTES.includes(rawRoute) ? rawRoute : 'home');
   state.route = route;
   state.routeParams = params;
   window.history.replaceState(null, '', `#${route}`);
   window.scrollTo({ top: 0, behavior: 'instant' });
-
-  document.querySelectorAll('.nav-tab').forEach((tab) => {
-    tab.classList.toggle('active', tab.dataset.route === route);
-  });
+  closeAllDropdowns();
+  syncNavActive(route);
 
   const main = document.getElementById('main-content');
   const ctx = {
@@ -270,22 +304,26 @@ async function navigate(route, params = {}) {
     refreshAll,
     navigate,
     toast,
+    openModal,
+    closeModal,
     openAccountModal,
     params,
   };
 
-  if (route === 'overview') {
-    renderOverviewView(main, ctx);
-  } else if (route === 'entry') {
-    await renderEntryView(main, ctx);
-  } else if (route === 'accounts') {
-    await renderAccountsView(main, ctx);
-  } else if (route === 'yearly') {
-    renderYearlyView(main, ctx);
+  if (route === 'home') {
+    renderHomeView(main, ctx);
+  } else if (route === 'monthly-entries') {
+    await renderMonthlyEntriesView(main, ctx);
+  } else if (route === 'monthly-analytics') {
+    await renderMonthlyAnalyticsView(main, ctx);
+  } else if (route === 'annual-entries') {
+    renderAnnualEntriesView(main, ctx);
+  } else if (route === 'annual-analytics') {
+    renderAnnualAnalyticsView(main, ctx);
   } else if (route === 'system') {
     renderSystemView(main, ctx);
   } else {
-    renderOverviewView(main, ctx);
+    renderHomeView(main, ctx);
   }
 }
 
@@ -296,9 +334,8 @@ async function enterApp() {
 
   try {
     await refreshAll();
-    const initialHash = (window.location.hash || '#overview').replace('#', '');
-    const valid = ['overview', 'entry', 'accounts', 'yearly', 'system'];
-    await navigate(valid.includes(initialHash) ? initialHash : 'overview');
+    const initialHash = (window.location.hash || '#home').replace('#', '');
+    await navigate(initialHash || 'home');
   } catch (err) {
     if (err.status === 401) {
       state.user = null;
@@ -310,13 +347,39 @@ async function enterApp() {
 }
 
 function bindGlobalEvents() {
-  document.querySelectorAll('.nav-tab').forEach((tab) => {
-    tab.addEventListener('click', () => navigate(tab.dataset.route));
+  document.getElementById('nav-home').addEventListener('click', () => navigate('home'));
+
+  document.querySelectorAll('.nav-dropdown').forEach((dd) => {
+    const trigger = dd.querySelector('.nav-dropdown-trigger');
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const wasOpen = dd.classList.contains('open');
+      closeAllDropdowns();
+      if (!wasOpen) {
+        dd.classList.add('open');
+        trigger.setAttribute('aria-expanded', 'true');
+      }
+    });
+  });
+
+  document.querySelectorAll('.nav-dropdown-item').forEach((item) => {
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      navigate(item.dataset.route);
+    });
+  });
+
+  document.addEventListener('click', closeAllDropdowns);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeAllDropdowns();
+      closeModal();
+    }
   });
 
   document.getElementById('brand-home-link').addEventListener('click', (e) => {
     e.preventDefault();
-    navigate('overview');
+    navigate('home');
   });
 
   document.getElementById('btn-pipeline-pill').addEventListener('click', () => navigate('system'));

@@ -73,9 +73,19 @@ export const api = {
   deleteSnapshot: (month) =>
     request(`/api/snapshots/${encodeURIComponent(month)}`, { method: 'DELETE' }),
 
-  // Yearly Records
+  // Yearly Records (independent Annual Entries)
+  listYearlyRecords: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.search) qs.set('search', params.search);
+    if (params.year_from) qs.set('year_from', String(params.year_from));
+    if (params.year_to) qs.set('year_to', String(params.year_to));
+    const q = qs.toString();
+    return request(`/api/yearly${q ? '?' + q : ''}`);
+  },
   upsertYearlyRecord: (year, payload) =>
-    request(`/api/snapshots/yearly/${year}`, { method: 'PUT', body: payload }),
+    request(`/api/yearly/${year}`, { method: 'PUT', body: payload }),
+  deleteYearlyRecord: (year) =>
+    request(`/api/yearly/${year}`, { method: 'DELETE' }),
 
   // Import / Export
   importXlsx: (file, replaceExisting = false) => {

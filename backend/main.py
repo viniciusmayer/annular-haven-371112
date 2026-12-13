@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.api import accounts, analytics, auth, import_export, snapshots
+from backend.api import accounts, analytics, auth, import_export, snapshots, yearly
 from backend.config import BASE_DIR, Settings, settings
 from backend.db import create_document_store
 from backend.db.base import DocumentStore
@@ -35,7 +35,7 @@ def create_app(
     app = FastAPI(
         title=active_cfg.app_name,
         version="1.0.0",
-        description="Aplicação web de gestão patrimonial mensal com NoSQL (Firestore) e rotinas analíticas pós-gravação.",
+        description="Aplicação web de gestão patrimonial mensal e anual com NoSQL (Firestore) e rotinas analíticas pós-gravação.",
         lifespan=lifespan,
     )
 
@@ -54,6 +54,7 @@ def create_app(
     app.include_router(auth.router)
     app.include_router(accounts.router)
     app.include_router(snapshots.router)
+    app.include_router(yearly.router)
     app.include_router(analytics.router)
     app.include_router(import_export.router)
 

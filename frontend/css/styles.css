@@ -384,23 +384,23 @@ label.field-label {
 .main-nav {
   display: flex;
   align-items: center;
-  gap: 2px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  gap: 6px;
 }
-.main-nav::-webkit-scrollbar { display: none; }
 
 .nav-tab {
   background: transparent;
   border: none;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--text-secondary);
-  padding: 7px 10px;
+  padding: 7px 12px;
   border-radius: var(--radius-sm);
   cursor: pointer;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   transition: background-color 140ms ease, color 140ms ease;
 }
 .nav-tab:hover {
@@ -411,6 +411,132 @@ label.field-label {
   background: var(--brand-soft);
   color: var(--brand-primary);
   font-weight: 600;
+}
+
+.nav-caret {
+  font-size: 11px;
+  opacity: 0.7;
+  transition: transform 140ms ease;
+}
+
+.nav-dropdown {
+  position: relative;
+}
+
+.nav-dropdown.open .nav-caret {
+  transform: rotate(180deg);
+}
+
+.nav-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 260px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 6px;
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 60;
+}
+
+.nav-dropdown.open .nav-dropdown-menu {
+  display: flex;
+}
+
+.nav-dropdown-item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: inherit;
+  color: var(--text-primary);
+  transition: background-color 120ms ease;
+}
+.nav-dropdown-item:hover {
+  background: var(--bg-hover);
+}
+.nav-dropdown-item.active {
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+}
+.nav-dropdown-item strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.nav-dropdown-item small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.section-subnav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg-subtle);
+  padding: 4px;
+  border-radius: var(--radius-md);
+  margin-bottom: 18px;
+}
+
+.section-subnav-btn {
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 6px 14px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.section-subnav-btn:hover { color: var(--text-primary); }
+.section-subnav-btn.active {
+  background: var(--bg-surface);
+  color: var(--brand-primary);
+  box-shadow: var(--shadow-xs);
+}
+
+.domain-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.domain-pill-monthly {
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+}
+.domain-pill-annual {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.milestone-explainer {
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  line-height: 1.45;
+  margin-bottom: 6px;
 }
 
 .topbar-right {
