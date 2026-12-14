@@ -5,12 +5,12 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from backend.db.base import DocumentStore
+from backend.db.base import DocumentStore, normalize_email
 
 
 class FirestoreStore(DocumentStore):
     """
-    Native Google Cloud Firestore adapter.
+    Native Google Cloud Firestore adapter with owner_email query scoping.
     Works seamlessly with:
       - Google Cloud Run / GCP Application Default Credentials (project `annular-haven-371112`)
       - Local Firebase/Firestore Emulator when `FIRESTORE_EMULATOR_HOST` is set
@@ -43,11 +43,20 @@ class FirestoreStore(DocumentStore):
         ref.delete()
         return True
 
-    def list_docs(self, collection: str) -> list[dict[str, Any]]:
-        return [doc.to_dict() for doc in self.client.collection(collection).stream()]
+    def list_docs(
+        self, collection: str, owner_email: str | None = None
+    ) -> list[dict[str, Any]]:
+        col_ref = self.client.collection(collection)
+        if owner_email is not None:
+            from google.cloud.firestore_v1.base_query import FieldFilter  # type: ignore[import-untyped]
+
+            query = col_ref.where(
+                filter=FieldFilter("owner_email", "==", normalize_email(owner_email))
+            )
+            return [doc.to_dict() for doc in query.stream()]
+        return [doc.to_dict() for doc in col_ref.stream()]
 
     def batch_set(self, collection: str, docs: dict[str, dict[str, Any]]) -> None:
-        # Firestore batch limit is 500 writes per batch
         items = list(docs.items())
         col_ref = self.client.collection(collection)
         for i in range(0, len(items), 450):
@@ -56,9 +65,20 @@ class FirestoreStore(DocumentStore):
                 batch.set(col_ref.document(doc_id), payload)
             batch.commit()
 
-    def clear_collection(self, collection: str) -> int:
+    def clear_collection(
+        self, collection: str, owner_email: str | None = None
+    ) -> int:
         col_ref = self.client.collection(collection)
-        docs = list(col_ref.stream())
+        if owner_email is not None:
+            from google.cloud.firestore_v1.base_query import FieldFilter  # type: ignore[import-untyped]
+
+            docs = list(
+                col_ref.where(
+                    filter=FieldFilter("owner_email", "==", normalize_email(owner_email))
+                ).stream()
+            )
+        else:
+            docs = list(col_ref.stream())
         count = len(docs)
         for i in range(0, count, 450):
             batch = self.client.batch()

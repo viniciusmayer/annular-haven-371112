@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """
 CLI seed script to load EleonorVinicius-Capital.xlsx into the configured
-NoSQL DocumentStore (Google Cloud Firestore or LocalDocumentStore) and execute
-the post-write AnalyticsEngine.
+NoSQL DocumentStore (Google Cloud Firestore or LocalDocumentStore), associate
+all imported records with `owner_email` (default: viniciusmayer@gmail.com),
+and execute the post-write AnalyticsEngine.
 
 Usage:
-    python3 scripts/seed_from_xlsx.py /path/to/EleonorVinicius-Capital.xlsx [--replace]
+    python3 scripts/seed_from_xlsx.py /path/to/EleonorVinicius-Capital.xlsx \
+        [--owner viniciusmayer@gmail.com] [--replace]
 """
 
 from __future__ import annotations
@@ -27,13 +29,18 @@ from backend.services.spreadsheet_importer import import_xlsx_file
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Importa dados históricos da planilha EleonorVinicius-Capital.xlsx para o banco NoSQL."
+        description="Importa dados históricos da planilha EleonorVinicius-Capital.xlsx vinculando ao usuário dono."
     )
     parser.add_argument("xlsx_path", help="Caminho para o arquivo .xlsx exportado do Google Sheets")
     parser.add_argument(
+        "--owner",
+        default="viniciusmayer@gmail.com",
+        help="E-mail do usuário dono dos dados importados (padrão: viniciusmayer@gmail.com)",
+    )
+    parser.add_argument(
         "--replace",
         action="store_true",
-        help="Substitui coleções existentes antes de importar",
+        help="Substitui dados existentes deste usuário antes de importar",
     )
     args = parser.parse_args()
 
@@ -48,7 +55,8 @@ def main() -> int:
         xlsx_path=xlsx_file,
         store=store,
         analytics=analytics,
-        actor="cli:seed_from_xlsx",
+        owner_email=args.owner,
+        actor=f"cli:seed_from_xlsx({args.owner})",
         replace_existing=args.replace,
     )
     print(json.dumps({"database": store.info(), "import_summary": summary}, ensure_ascii=False, indent=2))

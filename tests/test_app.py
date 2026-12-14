@@ -313,6 +313,8 @@ class CapitalAppTestCase(unittest.TestCase):
         self.assertEqual(len(json_resp.json()["monthly_snapshots"]), 74)
 
         # Verify Monthly and Annual concepts remain independent (2025 yearly = 855881, Dec 2026 monthly = 968511.6)
+        self.assertEqual(summary["owner_email"], "viniciusmayer@gmail.com")
+        self.assertIsNotNone(self.app.state.users.get_user("viniciusmayer@gmail.com"))
         yr_sum = bundle["yearly_series"]["summary"]
         self.assertEqual(yr_sum["latest_year"], 2025)
         self.assertAlmostEqual(yr_sum["latest_capital"], 855881.0, places=2)
@@ -321,12 +323,12 @@ class CapitalAppTestCase(unittest.TestCase):
     def test_independent_yearly_crud_and_analytics(self) -> None:
         self._login_dev()
 
-        # Create 2024 and 2025 annual records independently
         r24 = self.client.put(
             "/api/yearly/2024",
             json={"year": 2024, "capital": 500000.0, "notes": "Fechamento 2024"},
         )
         self.assertEqual(r24.status_code, 200)
+        self.assertEqual(r24.json()["record"]["owner_email"], "viniciusmayer@gmail.com")
         self.assertEqual(r24.json()["analytics_run"]["trigger_event"], "yearly_record_created")
 
         r25 = self.client.put(
@@ -335,18 +337,15 @@ class CapitalAppTestCase(unittest.TestCase):
         )
         self.assertEqual(r25.status_code, 200)
 
-        # List with search & range filters
         filtered = self.client.get("/api/yearly?search=Meta").json()
         self.assertEqual(filtered["count"], 1)
         self.assertEqual(filtered["items"][0]["year"], 2025)
 
-        # Verify yearly analytics materialized automatically (+20% YoY)
         yr_analytics = self.client.get("/api/analytics/yearly").json()
         self.assertEqual(yr_analytics["summary"]["latest_year"], 2025)
         self.assertAlmostEqual(yr_analytics["summary"]["yoy_diff"], 100000.0)
         self.assertAlmostEqual(yr_analytics["summary"]["yoy_pct"], 0.2)
 
-        # Update 2025 annual record
         upd = self.client.put(
             "/api/yearly/2025",
             json={"year": 2025, "capital": 650000.0, "notes": "Revisado"},
@@ -358,7 +357,6 @@ class CapitalAppTestCase(unittest.TestCase):
             650000.0,
         )
 
-        # Delete 2025 annual record -> latest_year reverts to 2024
         dl = self.client.delete("/api/yearly/2025")
         self.assertEqual(dl.status_code, 200)
         self.assertEqual(dl.json()["analytics_run"]["trigger_event"], "yearly_record_deleted")
@@ -366,6 +364,102 @@ class CapitalAppTestCase(unittest.TestCase):
             self.client.get("/api/analytics/yearly").json()["summary"]["latest_year"],
             2024,
         )
+
+    def test_auto_user_creation_and_multi_user_isolation(self) -> None:
+        # Use open configuration (allowed_emails=[]) so any new Google/dev user is auto-created
+        open_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(open_dir.cleanup)
+        open_cfg = Settings(
+            db_backend="local",
+            local_data_dir=Path(open_dir.name),
+            google_client_id="test-google-client-id.apps.googleusercontent.com",
+            allowed_emails=[],
+            session_secret="super-secret-test-key-with-more-than-32-chars",
+            dev_auth_bypass=True,
+            cookie_secure=False,
+        )
+        open_store = LocalDocumentStore(Path(open_dir.name))
+        open_app = create_app(cfg=open_cfg, store=open_store)
+
+        client_a = _AsgiClient(open_app)
+        client_b = _AsgiClient(open_app)
+
+        # User A does not exist yet -> auto-created on first login
+        self.assertIsNone(open_app.state.users.get_user("viniciusmayer@gmail.com"))
+        login_a1 = client_a.post(
+            "/api/auth/dev-login",
+            json={"email": "viniciusmayer@gmail.com", "name": "Eleonor Vinicius"},
+        )
+        self.assertEqual(login_a1.status_code, 200)
+        self.assertTrue(login_a1.json()["user_created"])
+        self.assertIsNotNone(open_app.state.users.get_user("viniciusmayer@gmail.com"))
+
+        # Subsequent login for User A -> existing user (user_created=False)
+        login_a2 = client_a.post(
+            "/api/auth/dev-login",
+            json={"email": "viniciusmayer@gmail.com"},
+        )
+        self.assertEqual(login_a2.status_code, 200)
+        self.assertFalse(login_a2.json()["user_created"])
+
+        # User A creates an account, monthly snapshot, and annual entry
+        acct_a = client_a.post(
+            "/api/accounts",
+            json={"institution": "Itaú", "account_type": "CC", "category": "Caixa & Liquidez"},
+        ).json()["account"]
+        self.assertEqual(acct_a["owner_email"], "viniciusmayer@gmail.com")
+        client_a.put(
+            "/api/snapshots/2026-12",
+            json={"month": "2026-12", "entries": {acct_a["id"]: 50000.0}},
+        )
+        client_a.put("/api/yearly/2025", json={"year": 2025, "capital": 800000.0})
+
+        # User B logs in for the first time -> auto-created with completely isolated empty portfolio
+        login_b = client_b.post(
+            "/api/auth/dev-login",
+            json={"email": "maria@gmail.com", "name": "Maria Silva"},
+        )
+        self.assertEqual(login_b.status_code, 200)
+        self.assertTrue(login_b.json()["user_created"])
+
+        # User B MUST NOT see User A's accounts, snapshots, yearly entries, or analytics
+        self.assertEqual(len(client_b.get("/api/accounts").json()["items"]), 0)
+        self.assertEqual(client_b.get("/api/snapshots").json()["count"], 0)
+        self.assertEqual(client_b.get("/api/yearly").json()["count"], 0)
+        ov_b = client_b.get("/api/analytics/overview").json()
+        self.assertEqual(ov_b["current_net_worth"], 0.0)
+        self.assertEqual(ov_b["total_months"], 0)
+
+        # User B creates her own account with the SAME institution/type and SAME month/year!
+        acct_b = client_b.post(
+            "/api/accounts",
+            json={"institution": "Itaú", "account_type": "CC", "category": "Caixa & Liquidez"},
+        ).json()["account"]
+        self.assertEqual(acct_b["owner_email"], "maria@gmail.com")
+        client_b.put(
+            "/api/snapshots/2026-12",
+            json={"month": "2026-12", "entries": {acct_b["id"]: 12345.0}},
+        )
+        client_b.put("/api/yearly/2025", json={"year": 2025, "capital": 100000.0})
+
+        # Verify zero collision: User A still sees 50,000 / 800,000; User B sees 12,345 / 100,000
+        self.assertAlmostEqual(
+            client_a.get("/api/analytics/overview").json()["current_net_worth"], 50000.0
+        )
+        self.assertAlmostEqual(
+            client_a.get("/api/analytics/yearly").json()["summary"]["latest_capital"], 800000.0
+        )
+        self.assertAlmostEqual(
+            client_b.get("/api/analytics/overview").json()["current_net_worth"], 12345.0
+        )
+        self.assertAlmostEqual(
+            client_b.get("/api/analytics/yearly").json()["summary"]["latest_capital"], 100000.0
+        )
+
+        # User B deleting her 2025 record must not affect User A's 2025 record
+        self.assertEqual(client_b.delete("/api/yearly/2025").status_code, 200)
+        self.assertEqual(client_b.get("/api/yearly").json()["count"], 0)
+        self.assertEqual(client_a.get("/api/yearly").json()["count"], 1)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Account management API endpoints."""
+"""Account management API endpoints (user-scoped)."""
 
 from __future__ import annotations
 
@@ -15,12 +15,12 @@ router = APIRouter(prefix="/api/accounts", tags=["accounts"])
 @router.get("")
 def list_accounts(
     include_inactive: bool = Query(True),
-    _user: UserInfo = Depends(require_auth),
+    user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):
     return {
         "categories": list(ACCOUNT_CATEGORIES),
-        "items": portfolio.list_accounts(include_inactive=include_inactive),
+        "items": portfolio.list_accounts(owner_email=user.email, include_inactive=include_inactive),
     }
 
 
@@ -30,7 +30,7 @@ def create_account(
     user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):
-    doc, run = portfolio.create_account(payload, actor=user.email)
+    doc, run = portfolio.create_account(owner_email=user.email, payload=payload, actor=user.email)
     return {"account": doc, "analytics_run": run}
 
 
@@ -41,7 +41,9 @@ def update_account(
     user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):
-    doc, run = portfolio.update_account(account_id, payload, actor=user.email)
+    doc, run = portfolio.update_account(
+        owner_email=user.email, account_id=account_id, payload=payload, actor=user.email
+    )
     if not doc:
         raise HTTPException(status_code=404, detail="Conta não encontrada.")
     return {"account": doc, "analytics_run": run}
@@ -53,7 +55,9 @@ def delete_account(
     user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):
-    existed, run = portfolio.delete_account(account_id, actor=user.email)
+    existed, run = portfolio.delete_account(
+        owner_email=user.email, account_id=account_id, actor=user.email
+    )
     if not existed:
         raise HTTPException(status_code=404, detail="Conta não encontrada.")
     return {"ok": True, "analytics_run": run}
