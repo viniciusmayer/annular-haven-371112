@@ -18,17 +18,6 @@ export function renderMilestonesBlockHtml(ov, stats) {
   const slope = stats.trend_monthly_slope_24m;
   const milestones = ov.milestones || [];
 
-  if (milestones.length === 0) {
-    return `
-      <div class="milestone-list">
-        <div class="card-title" style="font-size:13.5px;">Metas de Patrimônio (Marcos)</div>
-        <div class="milestone-explainer">
-          Lance seu primeiro mês em <strong>Mensal → Lançamentos</strong> para acompanhar automaticamente o progresso e a estimativa de prazo até os próximos marcos patrimoniais.
-        </div>
-      </div>
-    `;
-  }
-
   return `
     <div class="milestone-list">
       <div class="card-title" style="font-size:13.5px;">Metas de Patrimônio (Marcos)</div>
@@ -75,7 +64,7 @@ export function renderMilestonesBlockHtml(ov, stats) {
 }
 
 export function renderHomeView(container, ctx) {
-  const { bundle, navigate } = ctx;
+  const { bundle, navigate, workspace, openAccountModal, openWorkspaceSettingsModal, refreshAll } = ctx;
   const ov = bundle.overview || {};
   const yrSum = ov.yearly_summary || (bundle.yearly_series && bundle.yearly_series.summary) || {};
   const monthlySeries = (bundle.monthly_series && bundle.monthly_series.items) || [];
@@ -83,19 +72,41 @@ export function renderHomeView(container, ctx) {
   const stats = ov.stats || {};
   const recentMonths = ov.recent_months || [];
   const recentYears = yrSum.recent_years || [];
+  const isEmptyPortfolio = monthlySeries.length === 0 && yearlyItems.length === 0;
 
   const chipClass = (val) => {
     if (val === null || val === undefined) return 'neutral';
     return val >= 0 ? 'up' : 'down';
   };
 
+  const onboardingHtml = isEmptyPortfolio
+    ? `
+      <section class="card" style="margin-bottom:22px; border-left:4px solid var(--accent, #0f5132);">
+        <div class="card-header" style="margin-bottom:10px;">
+          <div>
+            <h2 class="card-title">Bem-vindo ao ${escapeHtml((workspace && workspace.name) || 'Capital')}!</h2>
+            <p class="card-subtitle">Seu portfólio pessoal está pronto e 100% isolado na sua conta Google. Comece por um destes passos:</p>
+          </div>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:10px;">
+          <button type="button" class="btn btn-primary btn-sm" id="onb-new-account">1. Cadastrar primeira conta</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="onb-first-month">2. Lançar primeiro mês</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="onb-import-xlsx">3. Importar planilha (.xlsx)</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="onb-settings">Personalizar nome e ano de nascimento</button>
+        </div>
+      </section>
+    `
+    : '';
+
   container.innerHTML = `
     <div class="page-header">
       <div>
         <h1 class="page-title">Início</h1>
-        <p class="page-subtitle">Resumo executivo separado entre <strong>Lançamentos Mensais</strong> (saldos por conta) e <strong>Lançamentos Anuais</strong> (fechamento histórico desde ${yrSum.first_year || 2010}).</p>
+        <p class="page-subtitle">Resumo executivo separado entre <strong>Lançamentos Mensais</strong> (saldos por conta) e <strong>Lançamentos Anuais</strong>${yrSum.first_year ? ` (fechamento histórico desde ${yrSum.first_year})` : ' (fechamento histórico anual)'}.</p>
       </div>
     </div>
+
+    ${onboardingHtml}
 
     <!-- BLOCO 1: LANÇAMENTOS MENSAIS -->
     <section class="hero-card" aria-label="Resumo dos lançamentos mensais">
@@ -191,28 +202,24 @@ export function renderHomeView(container, ctx) {
               </tr>
             </thead>
             <tbody>
-              ${
-                recentMonths.length === 0
-                  ? '<tr><td colspan="5" class="muted" style="text-align:center; padding:18px;">Nenhum lançamento mensal ainda. Clique em <strong>+ Lançar Mês</strong> para começar.</td></tr>'
-                  : recentMonths
-                      .map((m) => {
-                        const cls = (m.mom_diff || 0) >= 0 ? 'positive' : 'negative';
-                        return `
-                          <tr>
-                            <td><strong>${formatMonth(m.month)}</strong></td>
-                            <td class="num"><strong>${formatBRL(m.total)}</strong></td>
-                            <td class="num ${cls}">
-                              ${m.mom_diff !== null ? `${formatBRL(m.mom_diff, { signed: true, compact: true })} (${formatPct(m.mom_pct)})` : '—'}
-                            </td>
-                            <td class="num muted">${m.account_count}</td>
-                            <td class="num">
-                              <button type="button" class="btn btn-ghost btn-sm" data-edit-month="${m.month}">Editar</button>
-                            </td>
-                          </tr>
-                        `;
-                      })
-                      .join('')
-              }
+              ${recentMonths
+                .map((m) => {
+                  const cls = (m.mom_diff || 0) >= 0 ? 'positive' : 'negative';
+                  return `
+                    <tr>
+                      <td><strong>${formatMonth(m.month)}</strong></td>
+                      <td class="num"><strong>${formatBRL(m.total)}</strong></td>
+                      <td class="num ${cls}">
+                        ${m.mom_diff !== null ? `${formatBRL(m.mom_diff, { signed: true, compact: true })} (${formatPct(m.mom_pct)})` : '—'}
+                      </td>
+                      <td class="num muted">${m.account_count}</td>
+                      <td class="num">
+                        <button type="button" class="btn btn-ghost btn-sm" data-edit-month="${m.month}">Editar</button>
+                      </td>
+                    </tr>
+                  `;
+                })
+                .join('')}
             </tbody>
           </table>
         </div>
@@ -343,7 +350,7 @@ export function renderHomeView(container, ctx) {
                   return `
                     <tr>
                       <td><strong>${y.year}</strong></td>
-                      <td class="tabular muted">${y.age}</td>
+                      <td class="tabular muted">${y.age ?? '—'}</td>
                       <td class="num"><strong>${formatBRL(y.capital)}</strong></td>
                       <td class="num ${cls}">${y.diff !== null ? formatBRL(y.diff, { signed: true }) : '—'}</td>
                       <td class="num ${cls}">${formatPct(y.pct)}</td>
@@ -407,4 +414,30 @@ export function renderHomeView(container, ctx) {
       navigate('monthly-entries', { editor: true, month: btn.dataset.editMonth })
     );
   });
+
+  if (isEmptyPortfolio) {
+    const btnNewAcct = container.querySelector('#onb-new-account');
+    if (btnNewAcct && openAccountModal) {
+      btnNewAcct.addEventListener('click', () =>
+        openAccountModal(null, async () => {
+          await refreshAll();
+          navigate('monthly-entries', { editor: true, newMonth: true });
+        })
+      );
+    }
+    const btnFirstMonth = container.querySelector('#onb-first-month');
+    if (btnFirstMonth) {
+      btnFirstMonth.addEventListener('click', () =>
+        navigate('monthly-entries', { editor: true, newMonth: true })
+      );
+    }
+    const btnImport = container.querySelector('#onb-import-xlsx');
+    if (btnImport) {
+      btnImport.addEventListener('click', () => navigate('system'));
+    }
+    const btnSettings = container.querySelector('#onb-settings');
+    if (btnSettings && openWorkspaceSettingsModal) {
+      btnSettings.addEventListener('click', () => openWorkspaceSettingsModal());
+    }
+  }
 }

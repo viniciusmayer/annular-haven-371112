@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Capital — Gestão Patrimonial</title>
   <meta name="description" content="Aplicação web para acompanhamento mensal e anual de patrimônio, evolução de saldos, estatísticas automáticas e projeções financeiras." />
+  <link rel="icon" type="image/png" href="/static/assets/oauth-logo-120x120-white.png" />
+  <link rel="apple-touch-icon" href="/static/assets/logo-512x512.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet" />
@@ -16,7 +18,9 @@
   <section id="auth-screen" class="auth-screen hidden" aria-label="Autenticação">
     <div class="auth-card">
       <div class="auth-brand">
-        <span class="brand-mark" aria-hidden="true">C</span>
+        <span class="brand-mark brand-mark-logo" aria-hidden="true">
+          <img src="/static/assets/oauth-logo-120x120-transparent.png" alt="" class="brand-logo-img" />
+        </span>
         <div>
           <p class="auth-eyebrow">GESTÃO PATRIMONIAL</p>
           <h1 class="auth-title">Capital</h1>
@@ -39,24 +43,24 @@
 
       <div id="dev-login-section" class="dev-login-box hidden">
         <div class="divider"><span>ou acesso local de desenvolvimento</span></div>
-        <form id="dev-login-form" style="display:flex; flex-direction:column; gap:10px;">
-          <div>
-            <label class="field-label" for="dev-email-input">E-mail da conta</label>
-            <input type="text" id="dev-email-input" value="viniciusmayer@gmail.com" placeholder="seu-email@gmail.com" style="width:100%;" required />
-          </div>
-          <button id="btn-dev-login" type="submit" class="btn btn-primary btn-full">
-            Entrar como <span id="dev-login-email">viniciusmayer@gmail.com</span>
-          </button>
-        </form>
+        <button id="btn-dev-login" type="button" class="btn btn-primary btn-full">
+          Entrar como <span id="dev-login-email">viniciusmayer@gmail.com</span>
+        </button>
         <p class="auth-footnote">
-          Usuários novos são criados automaticamente na base com portfólio isolado.
+          Disponível apenas com <code>DEV_AUTH_BYPASS=true</code> e restrito à lista de e-mails autorizados (<code>ALLOWED_EMAILS</code>).
         </p>
       </div>
 
       <div class="auth-meta">
         <span>NoSQL: <strong id="auth-db-label">Firestore</strong></span>
         <span>•</span>
-        <span>Dados isolados por conta Google</span>
+        <span>Portfólio individual seguro com conta Google</span>
+      </div>
+
+      <div class="auth-legal-links">
+        <a href="/privacy">Política de Privacidade</a>
+        <span>•</span>
+        <a href="/terms">Termos de Uso</a>
       </div>
     </div>
   </section>
@@ -67,10 +71,12 @@
       <div class="topbar-inner">
         <div class="topbar-left">
           <a href="#home" class="brand-link" id="brand-home-link">
-            <span class="brand-mark" aria-hidden="true">C</span>
+            <span class="brand-mark brand-mark-logo" aria-hidden="true">
+              <img src="/static/assets/oauth-logo-120x120-transparent.png" alt="" class="brand-logo-img" />
+            </span>
             <span class="brand-text">
               <strong>Capital</strong>
-              <small id="brand-owner-label">Gestão Patrimonial</small>
+              <small id="brand-workspace-name">Gestão Patrimonial</small>
             </span>
           </a>
 
@@ -124,6 +130,7 @@
               <span id="user-name" class="user-name">Usuário</span>
               <span id="user-email" class="user-email"></span>
             </div>
+            <button type="button" id="btn-workspace-settings" class="btn btn-ghost btn-sm" title="Configurações do portfólio">Portfólio</button>
             <button type="button" id="btn-logout" class="btn btn-ghost btn-sm" title="Sair">Sair</button>
           </div>
         </div>

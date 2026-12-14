@@ -2,23 +2,12 @@
 
 from __future__ import annotations
 
-import re
 from abc import ABC, abstractmethod
 from typing import Any
 
 
-def normalize_email(email: str) -> str:
-    return email.strip().lower()
-
-
-def scoped_doc_id(owner_email: str, entity_id: str) -> str:
-    """Build a collision-free Firestore document ID scoped to a specific user."""
-    owner_key = re.sub(r"[^a-z0-9]+", "_", normalize_email(owner_email)).strip("_")
-    return f"{owner_key}__{entity_id}"
-
-
 class DocumentStore(ABC):
-    """Firestore-compatible collection/document NoSQL interface with owner filtering."""
+    """Firestore-compatible collection/document NoSQL interface."""
 
     backend_name: str = "unknown"
 
@@ -35,21 +24,21 @@ class DocumentStore(ABC):
         """Delete a document. Returns True if it existed."""
 
     @abstractmethod
-    def list_docs(
-        self, collection: str, owner_email: str | None = None
-    ) -> list[dict[str, Any]]:
-        """Return documents in a collection, optionally filtered by owner_email."""
+    def list_docs(self, collection: str) -> list[dict[str, Any]]:
+        """Return all documents in a collection."""
 
     @abstractmethod
     def batch_set(self, collection: str, docs: dict[str, dict[str, Any]]) -> None:
         """Atomically write multiple documents into a collection."""
 
     @abstractmethod
-    def clear_collection(
-        self, collection: str, owner_email: str | None = None
-    ) -> int:
-        """Delete documents in a collection (all or only for owner_email). Returns count deleted."""
+    def clear_collection(self, collection: str) -> int:
+        """Delete all documents in a collection. Returns count deleted."""
 
     @abstractmethod
     def info(self) -> dict[str, Any]:
         """Return metadata about the active NoSQL backend."""
+
+    @abstractmethod
+    def for_workspace(self, workspace_id: str) -> "DocumentStore":
+        """Return a tenant-isolated DocumentStore scoped to a specific workspace."""

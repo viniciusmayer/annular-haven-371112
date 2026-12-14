@@ -132,7 +132,7 @@ export function renderAnnualAnalyticsView(container, ctx) {
                 const pctFCls = row.pct_forecast >= 1 ? 'positive' : row.pct_forecast ? 'negative' : 'muted';
                 return `
                   <tr class="${row.is_projection ? 'row-projection' : ''}">
-                    <td class="tabular">${row.age}</td>
+                    <td class="tabular">${row.age ?? '—'}</td>
                     <td class="tabular"><strong>${row.year}</strong></td>
                     <td class="num"><strong>${row.capital !== null ? formatBRL(row.capital) : '—'}</strong></td>
                     <td class="num ${diffCls}">

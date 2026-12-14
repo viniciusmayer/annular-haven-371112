@@ -18,6 +18,7 @@ import { renderSystemView } from './views/system.js';
 const state = {
   authConfig: null,
   user: null,
+  workspace: null,
   bundle: null,
   accountsData: null,
   route: 'home',
@@ -83,7 +84,8 @@ function setupGoogleSignIn(clientId) {
           try {
             const res = await api.loginGoogle(response.credential);
             state.user = res.user;
-            await enterApp(Boolean(res.user_created));
+            state.workspace = res.workspace || null;
+            await enterApp();
           } catch (err) {
             showAuthError(err.message || 'Falha no login com Google.');
           }
@@ -121,10 +123,7 @@ function showAuthScreen() {
   const devBox = document.getElementById('dev-login-section');
   if (cfg.dev_auth_bypass) {
     devBox.classList.remove('hidden');
-    const defaultEmail = cfg.default_dev_email || 'viniciusmayer@gmail.com';
-    const inp = document.getElementById('dev-email-input');
-    if (inp && !inp.value) inp.value = defaultEmail;
-    document.getElementById('dev-login-email').textContent = (inp && inp.value.trim()) || defaultEmail;
+    document.getElementById('dev-login-email').textContent = cfg.default_dev_email || 'viniciusmayer@gmail.com';
   } else {
     devBox.classList.add('hidden');
   }
@@ -133,11 +132,13 @@ function showAuthScreen() {
 function updateTopbarUser() {
   const u = state.user;
   if (!u) return;
-  document.title = `Capital — ${u.name || u.email}`;
+  const wsName = (state.workspace && state.workspace.name) || 'Gestão Patrimonial';
+  const wsEl = document.getElementById('brand-workspace-name');
+  if (wsEl) wsEl.textContent = wsName;
+  document.title = `${wsName} — Capital`;
+
   document.getElementById('user-name').textContent = u.name || u.email;
   document.getElementById('user-email').textContent = u.email;
-  const brandOwner = document.getElementById('brand-owner-label');
-  if (brandOwner) brandOwner.textContent = u.name || u.email;
   const avatar = document.getElementById('user-avatar');
   const initials = document.getElementById('user-initials');
   if (u.picture) {
@@ -164,13 +165,70 @@ function updatePipelinePill() {
 }
 
 async function refreshAll() {
-  const [bundle, accountsData] = await Promise.all([
+  const [bundle, accountsData, wsData] = await Promise.all([
     api.getAnalyticsBundle(),
     api.listAccounts(true),
+    api.getWorkspace(),
   ]);
   state.bundle = bundle;
   state.accountsData = accountsData;
+  if (wsData && wsData.workspace) {
+    state.workspace = wsData.workspace;
+    updateTopbarUser();
+  }
   updatePipelinePill();
+}
+
+function openWorkspaceSettingsModal(onSaved = null) {
+  const ws = state.workspace || {};
+  openModal(
+    'Configurações do Portfólio',
+    `
+      <form id="workspace-modal-form">
+        <div class="form-grid">
+          <div class="form-full">
+            <label class="field-label" for="ws-name">Nome do Portfólio *</label>
+            <input type="text" id="ws-name" required maxlength="100" style="width:100%;" value="${escapeHtml(ws.name || '')}" placeholder="Ex: Meu Patrimônio, Família Silva" />
+          </div>
+          <div class="form-full">
+            <label class="field-label" for="ws-birth-year">Ano de Nascimento (opcional)</label>
+            <input type="number" id="ws-birth-year" min="1900" max="2025" style="width:100%;" value="${ws.birth_year ? escapeHtml(String(ws.birth_year)) : ''}" placeholder="Ex: 1990 (usado para calcular a coluna Idade na visão anual)" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="ws-cancel">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar Configurações</button>
+        </div>
+      </form>
+    `
+  );
+
+  document.getElementById('ws-cancel').addEventListener('click', closeModal);
+  document.getElementById('workspace-modal-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = document.getElementById('ws-name').value.trim();
+    const birthRaw = document.getElementById('ws-birth-year').value.trim();
+    const payload = {
+      name,
+      birth_year: birthRaw ? parseInt(birthRaw, 10) : null,
+      clear_birth_year: !birthRaw,
+    };
+    try {
+      const res = await api.updateWorkspace(payload);
+      state.workspace = res.workspace;
+      updateTopbarUser();
+      closeModal();
+      toast('Configurações do portfólio atualizadas!', 'success');
+      await refreshAll();
+      if (onSaved) {
+        await onSaved();
+      } else {
+        await navigate(state.route, state.routeParams);
+      }
+    } catch (err) {
+      toast(err.message || 'Erro ao salvar configurações.', 'error');
+    }
+  });
 }
 
 function openModal(title, bodyHtml) {
@@ -304,16 +362,17 @@ async function navigate(rawRoute, params = {}) {
 
   const main = document.getElementById('main-content');
   const ctx = {
-    user: state.user,
     bundle: state.bundle,
     accountsData: state.accountsData,
     authConfig: state.authConfig,
+    workspace: state.workspace,
     refreshAll,
     navigate,
     toast,
     openModal,
     closeModal,
     openAccountModal,
+    openWorkspaceSettingsModal,
     params,
   };
 
@@ -334,16 +393,13 @@ async function navigate(rawRoute, params = {}) {
   }
 }
 
-async function enterApp(userCreated = false) {
+async function enterApp() {
   document.getElementById('auth-screen').classList.add('hidden');
   document.getElementById('app-shell').classList.remove('hidden');
   updateTopbarUser();
 
   try {
     await refreshAll();
-    if (userCreated) {
-      toast(`Bem-vindo! Usuário ${state.user.email} criado automaticamente.`, 'success');
-    }
     const initialHash = (window.location.hash || '#home').replace('#', '');
     await navigate(initialHash || 'home');
   } catch (err) {
@@ -393,35 +449,27 @@ function bindGlobalEvents() {
   });
 
   document.getElementById('btn-pipeline-pill').addEventListener('click', () => navigate('system'));
+  document.getElementById('btn-workspace-settings').addEventListener('click', () =>
+    openWorkspaceSettingsModal()
+  );
 
   document.getElementById('btn-logout').addEventListener('click', async () => {
     await api.logout();
     state.user = null;
+    state.workspace = null;
     document.title = 'Capital — Gestão Patrimonial';
-    window.history.replaceState(null, '', '#home');
     showAuthScreen();
     toast('Sessão encerrada.', 'success');
   });
 
-  const devEmailInput = document.getElementById('dev-email-input');
-  if (devEmailInput) {
-    devEmailInput.addEventListener('input', () => {
-      document.getElementById('dev-login-email').textContent =
-        devEmailInput.value.trim() || 'viniciusmayer@gmail.com';
-    });
-  }
-
-  document.getElementById('dev-login-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
+  document.getElementById('btn-dev-login').addEventListener('click', async () => {
     showAuthError('');
     try {
-      const email =
-        (devEmailInput && devEmailInput.value.trim()) ||
-        (state.authConfig && state.authConfig.default_dev_email) ||
-        'viniciusmayer@gmail.com';
+      const email = state.authConfig && state.authConfig.default_dev_email;
       const res = await api.loginDev(email, null);
       state.user = res.user;
-      await enterApp(Boolean(res.user_created));
+      state.workspace = res.workspace || null;
+      await enterApp();
     } catch (err) {
       showAuthError(err.message || 'Erro no login local.');
     }
@@ -439,6 +487,7 @@ async function bootstrap() {
     state.authConfig = await api.getAuthConfig();
     if (state.authConfig.authenticated && state.authConfig.user) {
       state.user = state.authConfig.user;
+      state.workspace = state.authConfig.workspace || null;
       await enterApp();
     } else {
       showAuthScreen();

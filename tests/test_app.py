@@ -19,7 +19,9 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from backend.config import Settings
 from backend.db.local_store import LocalDocumentStore
 from backend.main import create_app
+from backend.services.analytics_engine import AnalyticsEngine
 from backend.services.spreadsheet_importer import import_xlsx_file
+from scripts.migrate_to_multiuser import migrate_legacy_root_to_workspace
 
 
 SCRATCH_XLSX = Path(
@@ -76,12 +78,14 @@ class _AsgiClient:
         }
 
         sent = False
+        done = asyncio.Event()
 
         async def receive():
             nonlocal sent
             if not sent:
                 sent = True
                 return {"type": "http.request", "body": body, "more_body": False}
+            await done.wait()
             return {"type": "http.disconnect"}
 
         status_code = 500
@@ -95,6 +99,8 @@ class _AsgiClient:
                 resp_headers = list(message.get("headers", []))
             elif message["type"] == "http.response.body":
                 chunks.append(message.get("body", b""))
+                if not message.get("more_body", False):
+                    done.set()
 
         await self.app(scope, receive, send)
 
@@ -151,6 +157,7 @@ class CapitalAppTestCase(unittest.TestCase):
         self.cfg = Settings(
             db_backend="local",
             local_data_dir=Path(self.tmpdir.name),
+            access_mode="allowlist",
             google_client_id="test-google-client-id.apps.googleusercontent.com",
             allowed_emails=["viniciusmayer@gmail.com"],
             session_secret="super-secret-test-key-with-more-than-32-chars",
@@ -286,10 +293,13 @@ class CapitalAppTestCase(unittest.TestCase):
         if not SCRATCH_XLSX.is_file():
             self.skipTest("Spreadsheet fixture not present")
 
+        self._login_dev()
+        ws = self.client.get("/api/workspace").json()["workspace"]
+        scoped_store = self.store.for_workspace(ws["id"])
         summary = import_xlsx_file(
             SCRATCH_XLSX,
-            store=self.store,
-            analytics=self.app.state.analytics,
+            store=scoped_store,
+            analytics=AnalyticsEngine(scoped_store, birth_year=1984),
             actor="unittest",
             replace_existing=True,
         )
@@ -313,8 +323,6 @@ class CapitalAppTestCase(unittest.TestCase):
         self.assertEqual(len(json_resp.json()["monthly_snapshots"]), 74)
 
         # Verify Monthly and Annual concepts remain independent (2025 yearly = 855881, Dec 2026 monthly = 968511.6)
-        self.assertEqual(summary["owner_email"], "viniciusmayer@gmail.com")
-        self.assertIsNotNone(self.app.state.users.get_user("viniciusmayer@gmail.com"))
         yr_sum = bundle["yearly_series"]["summary"]
         self.assertEqual(yr_sum["latest_year"], 2025)
         self.assertAlmostEqual(yr_sum["latest_capital"], 855881.0, places=2)
@@ -323,12 +331,12 @@ class CapitalAppTestCase(unittest.TestCase):
     def test_independent_yearly_crud_and_analytics(self) -> None:
         self._login_dev()
 
+        # Create 2024 and 2025 annual records independently
         r24 = self.client.put(
             "/api/yearly/2024",
             json={"year": 2024, "capital": 500000.0, "notes": "Fechamento 2024"},
         )
         self.assertEqual(r24.status_code, 200)
-        self.assertEqual(r24.json()["record"]["owner_email"], "viniciusmayer@gmail.com")
         self.assertEqual(r24.json()["analytics_run"]["trigger_event"], "yearly_record_created")
 
         r25 = self.client.put(
@@ -337,15 +345,18 @@ class CapitalAppTestCase(unittest.TestCase):
         )
         self.assertEqual(r25.status_code, 200)
 
+        # List with search & range filters
         filtered = self.client.get("/api/yearly?search=Meta").json()
         self.assertEqual(filtered["count"], 1)
         self.assertEqual(filtered["items"][0]["year"], 2025)
 
+        # Verify yearly analytics materialized automatically (+20% YoY)
         yr_analytics = self.client.get("/api/analytics/yearly").json()
         self.assertEqual(yr_analytics["summary"]["latest_year"], 2025)
         self.assertAlmostEqual(yr_analytics["summary"]["yoy_diff"], 100000.0)
         self.assertAlmostEqual(yr_analytics["summary"]["yoy_pct"], 0.2)
 
+        # Update 2025 annual record
         upd = self.client.put(
             "/api/yearly/2025",
             json={"year": 2025, "capital": 650000.0, "notes": "Revisado"},
@@ -357,6 +368,7 @@ class CapitalAppTestCase(unittest.TestCase):
             650000.0,
         )
 
+        # Delete 2025 annual record -> latest_year reverts to 2024
         dl = self.client.delete("/api/yearly/2025")
         self.assertEqual(dl.status_code, 200)
         self.assertEqual(dl.json()["analytics_run"]["trigger_event"], "yearly_record_deleted")
@@ -365,101 +377,245 @@ class CapitalAppTestCase(unittest.TestCase):
             2024,
         )
 
-    def test_auto_user_creation_and_multi_user_isolation(self) -> None:
-        # Use open configuration (allowed_emails=[]) so any new Google/dev user is auto-created
-        open_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(open_dir.cleanup)
+    def test_production_hardening_and_security_headers(self) -> None:
+        health = self.client.get("/api/health")
+        self.assertEqual(health.status_code, 200)
+        hdrs = {k.decode("latin1").lower(): v.decode("latin1") for k, v in health.raw_headers}
+        self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
+        self.assertEqual(hdrs.get("x-frame-options"), "DENY")
+        self.assertEqual(hdrs.get("cross-origin-opener-policy"), "same-origin-allow-popups")
+
+        # Unsafe Cloud Run configuration must fail fast
+        unsafe_cfg = Settings(
+            db_backend="local",
+            local_data_dir=Path(self.tmpdir.name),
+            is_cloud_run=True,
+            dev_auth_bypass=True,
+            google_client_id="client-id",
+            cookie_secure=True,
+            session_secret="a" * 40,
+        )
+        with self.assertRaises(RuntimeError):
+            create_app(cfg=unsafe_cfg, store=self.store)
+
+        # Missing short session secret in Cloud Run must fail fast
+        short_secret_cfg = Settings(
+            db_backend="local",
+            local_data_dir=Path(self.tmpdir.name),
+            is_cloud_run=True,
+            dev_auth_bypass=False,
+            google_client_id="client-id",
+            cookie_secure=True,
+            session_secret="short",
+        )
+        with self.assertRaises(RuntimeError):
+            create_app(cfg=short_secret_cfg, store=self.store)
+
+        # Valid Cloud Run config disables docs, hides dev email & sets HSTS
+        prod_cfg = Settings(
+            db_backend="local",
+            local_data_dir=Path(self.tmpdir.name),
+            is_cloud_run=True,
+            enable_api_docs=False,
+            access_mode="open",
+            dev_auth_bypass=False,
+            google_client_id="client-id.apps.googleusercontent.com",
+            allowed_emails=[],
+            cookie_secure=True,
+            session_secret="x" * 48,
+        )
+        prod_app = create_app(cfg=prod_cfg, store=self.store)
+        prod_client = _AsgiClient(prod_app)
+        prod_health = prod_client.get("/api/health")
+        prod_hdrs = {k.decode("latin1").lower(): v.decode("latin1") for k, v in prod_health.raw_headers}
+        self.assertIn("strict-transport-security", prod_hdrs)
+        self.assertEqual(prod_client.get("/openapi.json").status_code, 200)  # SPA fallback serves index.html, not OpenAPI JSON
+        self.assertNotIn("openapi", prod_client.get("/openapi.json").text[:60].lower())
+        self.assertEqual(prod_client.post("/api/auth/dev-login", json={}).status_code, 403)
+        auth_cfg = prod_client.get("/api/auth/config").json()
+        self.assertEqual(auth_cfg["default_dev_email"], "")
+        self.assertEqual(auth_cfg["access_mode"], "open")
+
+        # Public legal pages and favicon work without auth
+        privacy = prod_client.get("/privacy")
+        self.assertEqual(privacy.status_code, 200)
+        self.assertIn("Política de Privacidade", privacy.text)
+        terms = prod_client.get("/terms")
+        self.assertEqual(terms.status_code, 200)
+        self.assertIn("Termos de Uso", terms.text)
+        fav = prod_client.get("/favicon.ico")
+        self.assertEqual(fav.status_code, 200)
+        self.assertTrue(fav.content.startswith(b"\x89PNG"))
+
+    def test_multiuser_open_mode_strict_isolation(self) -> None:
         open_cfg = Settings(
             db_backend="local",
-            local_data_dir=Path(open_dir.name),
-            google_client_id="test-google-client-id.apps.googleusercontent.com",
+            local_data_dir=Path(self.tmpdir.name),
+            access_mode="open",
+            google_client_id="open-client.apps.googleusercontent.com",
             allowed_emails=[],
-            session_secret="super-secret-test-key-with-more-than-32-chars",
-            dev_auth_bypass=True,
+            session_secret="multiuser-secret-key-with-at-least-32-chars",
+            dev_auth_bypass=False,
             cookie_secure=False,
         )
-        open_store = LocalDocumentStore(Path(open_dir.name))
+        open_store = LocalDocumentStore(Path(self.tmpdir.name) / "open_db")
         open_app = create_app(cfg=open_cfg, store=open_store)
 
-        client_a = _AsgiClient(open_app)
-        client_b = _AsgiClient(open_app)
+        priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        jwks = {"k1": _pub_jwk(priv, "k1")}
+        now = int(time.time())
 
-        # User A does not exist yet -> auto-created on first login
-        self.assertIsNone(open_app.state.users.get_user("viniciusmayer@gmail.com"))
-        login_a1 = client_a.post(
-            "/api/auth/dev-login",
-            json={"email": "viniciusmayer@gmail.com", "name": "Eleonor Vinicius"},
+        alice_jwt = _build_signed_rs256_jwt(
+            priv,
+            {
+                "iss": "https://accounts.google.com",
+                "aud": open_cfg.google_client_id,
+                "exp": now + 3600,
+                "sub": "google-sub-alice-001",
+                "email": "alice@example.com",
+                "email_verified": True,
+                "name": "Alice Silva",
+            },
+            kid="k1",
         )
-        self.assertEqual(login_a1.status_code, 200)
-        self.assertTrue(login_a1.json()["user_created"])
-        self.assertIsNotNone(open_app.state.users.get_user("viniciusmayer@gmail.com"))
-
-        # Subsequent login for User A -> existing user (user_created=False)
-        login_a2 = client_a.post(
-            "/api/auth/dev-login",
-            json={"email": "viniciusmayer@gmail.com"},
+        bob_jwt = _build_signed_rs256_jwt(
+            priv,
+            {
+                "iss": "https://accounts.google.com",
+                "aud": open_cfg.google_client_id,
+                "exp": now + 3600,
+                "sub": "google-sub-bob-002",
+                "email": "bob@example.com",
+                "email_verified": True,
+                "name": "Bob Souza",
+            },
+            kid="k1",
         )
-        self.assertEqual(login_a2.status_code, 200)
-        self.assertFalse(login_a2.json()["user_created"])
 
-        # User A creates an account, monthly snapshot, and annual entry
-        acct_a = client_a.post(
+        alice = _AsgiClient(open_app)
+        bob = _AsgiClient(open_app)
+
+        with patch.object(open_app.state.auth, "_fetch_google_jwks", return_value=jwks):
+            ra = alice.post("/api/auth/google", json={"credential": alice_jwt})
+            rb = bob.post("/api/auth/google", json={"credential": bob_jwt})
+            self.assertEqual(ra.status_code, 200)
+            self.assertEqual(rb.status_code, 200)
+
+        ws_a = ra.json()["workspace"]
+        ws_b = rb.json()["workspace"]
+        self.assertNotEqual(ws_a["id"], ws_b["id"])
+        self.assertIsNone(ws_a["birth_year"])
+        self.assertIsNone(ws_b["birth_year"])
+
+        # Alice creates account, monthly snapshot (50k) and yearly record (2025: 50k)
+        acct_a = alice.post(
+            "/api/accounts",
+            json={"institution": "Nubank", "account_type": "Reserva", "category": "Caixa & Liquidez"},
+        ).json()["account"]["id"]
+        alice.put("/api/snapshots/2026-01", json={"month": "2026-01", "entries": {acct_a: 50000.0}})
+        alice.put("/api/yearly/2025", json={"year": 2025, "capital": 50000.0})
+
+        # Bob creates account, monthly snapshot (12k) and yearly record (2025: 12k)
+        acct_b = bob.post(
             "/api/accounts",
             json={"institution": "Itaú", "account_type": "CC", "category": "Caixa & Liquidez"},
-        ).json()["account"]
-        self.assertEqual(acct_a["owner_email"], "viniciusmayer@gmail.com")
-        client_a.put(
-            "/api/snapshots/2026-12",
-            json={"month": "2026-12", "entries": {acct_a["id"]: 50000.0}},
-        )
-        client_a.put("/api/yearly/2025", json={"year": 2025, "capital": 800000.0})
+        ).json()["account"]["id"]
+        bob.put("/api/snapshots/2026-01", json={"month": "2026-01", "entries": {acct_b: 12000.0}})
+        bob.put("/api/yearly/2025", json={"year": 2025, "capital": 12000.0})
 
-        # User B logs in for the first time -> auto-created with completely isolated empty portfolio
-        login_b = client_b.post(
-            "/api/auth/dev-login",
-            json={"email": "maria@gmail.com", "name": "Maria Silva"},
-        )
-        self.assertEqual(login_b.status_code, 200)
-        self.assertTrue(login_b.json()["user_created"])
+        # Verify strict isolation on overview, accounts, CSV, JSON, and cross-tenant mutations
+        ov_a = alice.get("/api/analytics/overview").json()
+        ov_b = bob.get("/api/analytics/overview").json()
+        self.assertAlmostEqual(ov_a["current_net_worth"], 50000.0)
+        self.assertAlmostEqual(ov_b["current_net_worth"], 12000.0)
+        # Adaptive milestones for 12k should include 25k (not 500k+)
+        self.assertEqual(ov_b["milestones"][0]["target"], 25000)
 
-        # User B MUST NOT see User A's accounts, snapshots, yearly entries, or analytics
-        self.assertEqual(len(client_b.get("/api/accounts").json()["items"]), 0)
-        self.assertEqual(client_b.get("/api/snapshots").json()["count"], 0)
-        self.assertEqual(client_b.get("/api/yearly").json()["count"], 0)
-        ov_b = client_b.get("/api/analytics/overview").json()
-        self.assertEqual(ov_b["current_net_worth"], 0.0)
-        self.assertEqual(ov_b["total_months"], 0)
+        self.assertEqual(len(alice.get("/api/accounts").json()["items"]), 1)
+        self.assertEqual(len(bob.get("/api/accounts").json()["items"]), 1)
+        self.assertEqual(bob.delete(f"/api/accounts/{acct_a}").status_code, 404)
+        self.assertNotIn("Nubank", bob.get("/api/data/export/csv").text)
+        self.assertNotIn("Itaú", alice.get("/api/data/export/csv").text)
 
-        # User B creates her own account with the SAME institution/type and SAME month/year!
-        acct_b = client_b.post(
-            "/api/accounts",
-            json={"institution": "Itaú", "account_type": "CC", "category": "Caixa & Liquidez"},
-        ).json()["account"]
-        self.assertEqual(acct_b["owner_email"], "maria@gmail.com")
-        client_b.put(
-            "/api/snapshots/2026-12",
-            json={"month": "2026-12", "entries": {acct_b["id"]: 12345.0}},
-        )
-        client_b.put("/api/yearly/2025", json={"year": 2025, "capital": 100000.0})
+        # Updating Alice's birth_year recomputes only Alice's age
+        upd = alice.patch("/api/workspace", json={"name": "Patrimônio Alice", "birth_year": 1990})
+        self.assertEqual(upd.status_code, 200)
+        self.assertEqual(upd.json()["workspace"]["name"], "Patrimônio Alice")
+        yr_a = alice.get("/api/analytics/yearly").json()["items"]
+        yr_b = bob.get("/api/analytics/yearly").json()["items"]
+        self.assertEqual(yr_a[0]["age"], 35)
+        self.assertIsNone(yr_b[0]["age"])
 
-        # Verify zero collision: User A still sees 50,000 / 800,000; User B sees 12,345 / 100,000
-        self.assertAlmostEqual(
-            client_a.get("/api/analytics/overview").json()["current_net_worth"], 50000.0
+    def test_legacy_migration_and_workspace_adoption(self) -> None:
+        mig_store = LocalDocumentStore(Path(self.tmpdir.name) / "mig_db")
+        # Seed legacy single-tenant root collections
+        mig_store.set_doc(
+            "accounts",
+            "nubank_cc",
+            {"id": "nubank_cc", "institution": "Nubank", "account_type": "CC", "label": "Nubank — CC", "category": "Caixa & Liquidez", "is_active": True},
         )
-        self.assertAlmostEqual(
-            client_a.get("/api/analytics/yearly").json()["summary"]["latest_capital"], 800000.0
+        mig_store.set_doc(
+            "monthly_snapshots",
+            "2026-12",
+            {"id": "2026-12", "month": "2026-12", "entries": {"nubank_cc": 99999.0}, "total": 99999.0},
         )
-        self.assertAlmostEqual(
-            client_b.get("/api/analytics/overview").json()["current_net_worth"], 12345.0
-        )
-        self.assertAlmostEqual(
-            client_b.get("/api/analytics/yearly").json()["summary"]["latest_capital"], 100000.0
+        mig_store.set_doc(
+            "yearly_history",
+            "2025",
+            {"id": "2025", "year": 2025, "capital": 80000.0},
         )
 
-        # User B deleting her 2025 record must not affect User A's 2025 record
-        self.assertEqual(client_b.delete("/api/yearly/2025").status_code, 200)
-        self.assertEqual(client_b.get("/api/yearly").json()["count"], 0)
-        self.assertEqual(client_a.get("/api/yearly").json()["count"], 1)
+        res = migrate_legacy_root_to_workspace(
+            mig_store,
+            workspace_id="ws_vinicius_capital",
+            owner_email="viniciusmayer@gmail.com",
+            workspace_name="Eleonor & Vinicius",
+            birth_year=1984,
+            cleanup_legacy=False,
+        )
+        self.assertEqual(res["copied_counts"]["accounts"], 1)
+        self.assertEqual(res["copied_counts"]["monthly_snapshots"], 1)
+        self.assertEqual(res["copied_counts"]["yearly_history"], 1)
+        # Legacy root docs preserved when cleanup_legacy=False
+        self.assertEqual(len(mig_store.list_docs("accounts")), 1)
+
+        # Now user logs in via Google RS256 with a fresh Google sub -> automatically adopts migrated workspace!
+        cfg = Settings(
+            db_backend="local",
+            local_data_dir=Path(self.tmpdir.name) / "mig_db",
+            access_mode="open",
+            google_client_id="mig-client.apps.googleusercontent.com",
+            session_secret="migration-test-secret-with-more-than-32-chars",
+            dev_auth_bypass=False,
+            cookie_secure=False,
+        )
+        app = create_app(cfg=cfg, store=mig_store)
+        client = _AsgiClient(app)
+
+        priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        jwks = {"k2": _pub_jwk(priv, "k2")}
+        jwt_tok = _build_signed_rs256_jwt(
+            priv,
+            {
+                "iss": "https://accounts.google.com",
+                "aud": cfg.google_client_id,
+                "exp": int(time.time()) + 3600,
+                "sub": "real-google-sub-vinicius",
+                "email": "viniciusmayer@gmail.com",
+                "email_verified": True,
+                "name": "Eleonor Vinicius",
+            },
+            kid="k2",
+        )
+        with patch.object(app.state.auth, "_fetch_google_jwks", return_value=jwks):
+            login = client.post("/api/auth/google", json={"credential": jwt_tok})
+            self.assertEqual(login.status_code, 200)
+            self.assertEqual(login.json()["workspace"]["id"], "ws_vinicius_capital")
+
+        ov = client.get("/api/analytics/overview").json()
+        self.assertAlmostEqual(ov["current_net_worth"], 99999.0)
+        yr = client.get("/api/analytics/yearly").json()["items"]
+        self.assertEqual(yr[0]["age"], 41)  # 2025 - 1984
 
 
 if __name__ == "__main__":

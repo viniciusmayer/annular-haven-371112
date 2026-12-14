@@ -48,8 +48,13 @@ def _jwk_to_rsa_public_key(jwk: dict[str, Any]) -> rsa.RSAPublicKey:
     return rsa.RSAPublicNumbers(e, n).public_key()
 
 
+def _dev_user_id(email: str) -> str:
+    digest = hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()[:16]
+    return f"dev_{digest}"
+
+
 class AuthService:
-    """Handles Google ID token verification, allowlist enforcement, and session cookies."""
+    """Handles Google ID token verification, access policy enforcement, and session cookies."""
 
     def __init__(self, cfg: Settings | None = None) -> None:
         self.cfg = cfg or settings
@@ -58,7 +63,9 @@ class AuthService:
 
     def is_email_allowed(self, email: str) -> bool:
         normalized = email.strip().lower()
-        if not self.cfg.allowed_emails:
+        if not normalized:
+            return False
+        if self.cfg.access_mode == "open":
             return True
         return normalized in self.cfg.allowed_emails
 
@@ -159,13 +166,17 @@ class AuthService:
             )
 
         email = str(claims.get("email", "")).strip().lower()
-        if not self.is_email_allowed(email):
+        if not email or not self.is_email_allowed(email):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"A conta {email} não está autorizada a acessar este portfólio.",
+                detail=f"A conta {email} não está autorizada a acessar esta aplicação.",
             )
 
+        google_sub = str(claims.get("sub", "")).strip()
+        user_id = f"google_{google_sub}" if google_sub else _dev_user_id(email)
+
         return UserInfo(
+            id=user_id,
             email=email,
             name=str(claims.get("name") or email.split("@")[0]),
             picture=str(claims.get("picture") or ""),
@@ -178,29 +189,20 @@ class AuthService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Modo de login local está desabilitado neste ambiente.",
             )
-        default_email = (
+        fallback_email = (
             self.cfg.allowed_emails[0]
             if self.cfg.allowed_emails
-            else self.cfg.default_owner_email
+            else (self.cfg.default_dev_email or "viniciusmayer@gmail.com")
         )
-        chosen_email = (email or default_email).strip().lower()
-        if "@" not in chosen_email or "." not in chosen_email.split("@")[-1]:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Informe um endereço de e-mail válido.",
-            )
+        chosen_email = (email or fallback_email).strip().lower()
         if not self.is_email_allowed(chosen_email):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"O e-mail {chosen_email} não está na lista de contas autorizadas (ALLOWED_EMAILS).",
             )
-        default_name = (
-            "Eleonor Vinicius"
-            if chosen_email == "viniciusmayer@gmail.com"
-            else chosen_email.split("@")[0].replace(".", " ").title()
-        )
+        default_name = chosen_email.split("@")[0].replace(".", " ").title()
         return UserInfo(
-            id=chosen_email,
+            id=_dev_user_id(chosen_email),
             email=chosen_email,
             name=(name or default_name).strip(),
             picture="",
@@ -214,7 +216,9 @@ class AuthService:
         exp = now + self.cfg.session_ttl_hours * 3600
         header = {"alg": "HS256", "typ": "JWT"}
         payload = {
+            "uid": user.id or _dev_user_id(user.email),
             "sub": user.email,
+            "wid": user.workspace_id,
             "name": user.name,
             "picture": user.picture,
             "provider": user.auth_provider,
@@ -247,11 +251,15 @@ class AuthService:
             email = str(payload.get("sub", "")).strip().lower()
             if not email or not self.is_email_allowed(email):
                 return None
+            uid = str(payload.get("uid") or _dev_user_id(email))
+            wid = str(payload.get("wid") or "")
             return UserInfo(
+                id=uid,
                 email=email,
                 name=str(payload.get("name") or email),
                 picture=str(payload.get("picture") or ""),
                 auth_provider="google" if payload.get("provider") == "google" else "dev",
+                workspace_id=wid,
             )
         except Exception:
             return None

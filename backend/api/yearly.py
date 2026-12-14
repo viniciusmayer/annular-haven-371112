@@ -1,4 +1,4 @@
-"""Dedicated REST API routes for Annual Entries (`yearly_history`, user-scoped)."""
+"""Dedicated REST API routes for Annual Entries (`yearly_history`)."""
 
 from __future__ import annotations
 
@@ -17,10 +17,10 @@ def list_yearly_records(
     search: str | None = Query(None),
     year_from: int | None = Query(None),
     year_to: int | None = Query(None),
-    user: UserInfo = Depends(require_auth),
+    _user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):
-    items = portfolio.list_yearly_records(owner_email=user.email)
+    items = portfolio.list_yearly_records()
     if year_from is not None:
         items = [r for r in items if int(r["year"]) >= year_from]
     if year_to is not None:
@@ -40,10 +40,10 @@ def list_yearly_records(
 @router.get("/{year}")
 def get_yearly_record(
     year: int,
-    user: UserInfo = Depends(require_auth),
+    _user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):
-    rec = portfolio.get_yearly_record(owner_email=user.email, year=year)
+    rec = portfolio.get_yearly_record(year)
     if not rec:
         raise HTTPException(status_code=404, detail=f"Lançamento anual de {year} não encontrado.")
     return {"record": rec}
@@ -58,9 +58,7 @@ def upsert_yearly_record(
 ):
     if payload.year != year:
         payload = payload.model_copy(update={"year": year})
-    doc, run = portfolio.upsert_yearly_record(
-        owner_email=user.email, payload=payload, actor=user.email
-    )
+    doc, run = portfolio.upsert_yearly_record(payload, actor=user.email)
     return {"record": doc, "analytics_run": run}
 
 
@@ -70,9 +68,7 @@ def delete_yearly_record(
     user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):
-    existed, run = portfolio.delete_yearly_record(
-        owner_email=user.email, year=year, actor=user.email
-    )
+    existed, run = portfolio.delete_yearly_record(year, actor=user.email)
     if not existed:
         raise HTTPException(status_code=404, detail=f"Lançamento anual de {year} não encontrado.")
     return {"ok": True, "analytics_run": run}

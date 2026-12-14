@@ -9,23 +9,38 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from backend.db.base import DocumentStore, normalize_email
+from backend.db.base import DocumentStore
 
 
 class LocalDocumentStore(DocumentStore):
     """
     Persistent, thread-safe NoSQL document store stored as one JSON collection
     file per Firestore collection (`<data_dir>/<collection>.json`).
-    Provides exact API parity with `FirestoreStore` including owner_email filtering.
+    Provides exact API parity with `FirestoreStore` for zero-setup local usage
+    and automated testing.
     """
 
     backend_name = "local_nosql_firestore_compat"
 
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(self, data_dir: Path, *, workspace_id: str | None = None) -> None:
         self.data_dir = Path(data_dir)
+        self.workspace_id = workspace_id
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._cache: dict[str, dict[str, dict[str, Any]]] = {}
+        self._workspace_stores: dict[str, LocalDocumentStore] = {}
+
+    def for_workspace(self, workspace_id: str) -> "LocalDocumentStore":
+        safe = "".join(c for c in workspace_id if c.isalnum() or c in ("_", "-"))
+        if not safe:
+            raise ValueError("workspace_id inválido")
+        with self._lock:
+            existing = self._workspace_stores.get(safe)
+            if existing is not None:
+                return existing
+            scoped = LocalDocumentStore(self.data_dir / "workspaces" / safe, workspace_id=safe)
+            self._workspace_stores[safe] = scoped
+            return scoped
 
     def _collection_path(self, collection: str) -> Path:
         safe = "".join(c for c in collection if c.isalnum() or c in ("_", "-"))
@@ -74,19 +89,10 @@ class LocalDocumentStore(DocumentStore):
             self._save_collection(collection, col)
             return True
 
-    def list_docs(
-        self, collection: str, owner_email: str | None = None
-    ) -> list[dict[str, Any]]:
+    def list_docs(self, collection: str) -> list[dict[str, Any]]:
         with self._lock:
             col = self._load_collection(collection)
-            if owner_email is None:
-                return [copy.deepcopy(doc) for doc in col.values()]
-            target = normalize_email(owner_email)
-            return [
-                copy.deepcopy(doc)
-                for doc in col.values()
-                if normalize_email(str(doc.get("owner_email", ""))) == target
-            ]
+            return [copy.deepcopy(doc) for doc in col.values()]
 
     def batch_set(self, collection: str, docs: dict[str, dict[str, Any]]) -> None:
         with self._lock:
@@ -95,29 +101,18 @@ class LocalDocumentStore(DocumentStore):
                 col[doc_id] = copy.deepcopy(payload)
             self._save_collection(collection, col)
 
-    def clear_collection(
-        self, collection: str, owner_email: str | None = None
-    ) -> int:
+    def clear_collection(self, collection: str) -> int:
         with self._lock:
             col = self._load_collection(collection)
-            if owner_email is None:
-                count = len(col)
-                self._save_collection(collection, {})
-                return count
-            target = normalize_email(owner_email)
-            remaining = {
-                k: v
-                for k, v in col.items()
-                if normalize_email(str(v.get("owner_email", ""))) != target
-            }
-            deleted = len(col) - len(remaining)
-            self._save_collection(collection, remaining)
-            return deleted
+            count = len(col)
+            self._save_collection(collection, {})
+            return count
 
     def info(self) -> dict[str, Any]:
         return {
             "backend": self.backend_name,
             "mode": "local",
             "data_dir": str(self.data_dir),
+            "workspace_id": self.workspace_id,
             "firestore_compatible": True,
         }
