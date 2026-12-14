@@ -1346,8 +1346,23 @@ table.matrix-table td.sticky-col {
 /* ---------- Brand Logo & Legal Pages (/privacy, /terms) ---------- */
 
 .brand-mark-logo {
-  background: #ffffff;
+  background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
+  padding: 5px;
+  overflow: hidden;
+}
+
+.auth-brand .brand-mark-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  padding: 6px;
+}
+
+.brand-link .brand-mark-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
   padding: 4px;
 }
 
@@ -1359,7 +1374,7 @@ table.matrix-table td.sticky-col {
 }
 
 .auth-legal-links {
-  margin-top: 12px;
+  margin-top: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1368,14 +1383,18 @@ table.matrix-table td.sticky-col {
   color: var(--text-muted);
 }
 
-.auth-legal-links a {
-  color: var(--text-secondary);
+.auth-legal-links a,
+.auth-legal-links a:visited {
+  color: var(--text-muted);
+  font-weight: 500;
   text-decoration: none;
+  transition: color 140ms ease;
 }
 
-.auth-legal-links a:hover {
+.auth-legal-links a:hover,
+.auth-legal-links a:focus-visible {
   color: var(--brand-primary);
-  text-decoration: underline;
+  text-decoration: none;
 }
 
 .legal-page {
