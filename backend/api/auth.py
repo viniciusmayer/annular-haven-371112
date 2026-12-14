@@ -7,7 +7,11 @@ from fastapi import APIRouter, Depends, Request, Response
 from backend.api.deps import get_auth, get_root_store, get_workspace_service
 from backend.db.base import DocumentStore
 from backend.models import DevLoginRequest, GoogleAuthRequest
-from backend.services.auth_service import AuthService, SESSION_COOKIE_NAME
+from backend.services.auth_service import (
+    AuthService,
+    LEGACY_SESSION_COOKIE_NAME,
+    SESSION_COOKIE_NAME,
+)
 from backend.services.workspace_service import WorkspaceService
 
 
@@ -101,4 +105,5 @@ def dev_login(
 @router.post("/logout")
 def logout(response: Response):
     response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    response.delete_cookie(key=LEGACY_SESSION_COOKIE_NAME, path="/")
     return {"ok": True}

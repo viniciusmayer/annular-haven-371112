@@ -185,6 +185,7 @@ class CapitalAppTestCase(unittest.TestCase):
         self.assertEqual(bad.status_code, 403)
 
         self._login_dev()
+        self.assertIn("__session", self.client.cookies)
         me = self.client.get("/api/auth/me")
         self.assertEqual(me.status_code, 200)
         self.assertEqual(me.json()["user"]["email"], "viniciusmayer@gmail.com")
@@ -429,6 +430,7 @@ class CapitalAppTestCase(unittest.TestCase):
         prod_health = prod_client.get("/api/health")
         prod_hdrs = {k.decode("latin1").lower(): v.decode("latin1") for k, v in prod_health.raw_headers}
         self.assertIn("strict-transport-security", prod_hdrs)
+        self.assertEqual(prod_hdrs.get("cache-control"), "private, no-store")
         self.assertEqual(prod_client.get("/openapi.json").status_code, 200)  # SPA fallback serves index.html, not OpenAPI JSON
         self.assertNotIn("openapi", prod_client.get("/openapi.json").text[:60].lower())
         self.assertEqual(prod_client.post("/api/auth/dev-login", json={}).status_code, 403)

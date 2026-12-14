@@ -26,7 +26,9 @@ from backend.config import Settings, settings
 from backend.models import UserInfo
 
 
-SESSION_COOKIE_NAME = "capital_session"
+# Firebase Hosting only forwards cookies named `__session` to Cloud Run backends.
+SESSION_COOKIE_NAME = "__session"
+LEGACY_SESSION_COOKIE_NAME = "capital_session"
 GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
 
@@ -265,7 +267,10 @@ class AuthService:
             return None
 
     def get_current_user(self, request: Request) -> UserInfo | None:
-        token = request.cookies.get(SESSION_COOKIE_NAME)
+        token = (
+            request.cookies.get(SESSION_COOKIE_NAME)
+            or request.cookies.get(LEGACY_SESSION_COOKIE_NAME)
+        )
         if not token:
             auth_hdr = request.headers.get("Authorization", "")
             if auth_hdr.startswith("Bearer "):
