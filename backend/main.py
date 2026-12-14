@@ -93,6 +93,21 @@ def create_app(
         def serve_index():
             return FileResponse(str(FRONTEND_DIR / "index.html"))
 
+        @app.get("/privacy", include_in_schema=False)
+        def serve_privacy():
+            return FileResponse(str(FRONTEND_DIR / "privacy.html"))
+
+        @app.get("/terms", include_in_schema=False)
+        def serve_terms():
+            return FileResponse(str(FRONTEND_DIR / "terms.html"))
+
+        @app.get("/favicon.ico", include_in_schema=False)
+        def serve_favicon():
+            icon = FRONTEND_DIR / "assets" / "oauth-logo-120x120-white.png"
+            if icon.is_file():
+                return FileResponse(str(icon), media_type="image/png")
+            return FileResponse(str(FRONTEND_DIR / "index.html"))
+
         @app.get("/{full_path:path}", include_in_schema=False)
         def spa_fallback(full_path: str):
             candidate = FRONTEND_DIR / full_path

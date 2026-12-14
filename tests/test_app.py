@@ -78,12 +78,14 @@ class _AsgiClient:
         }
 
         sent = False
+        done = asyncio.Event()
 
         async def receive():
             nonlocal sent
             if not sent:
                 sent = True
                 return {"type": "http.request", "body": body, "more_body": False}
+            await done.wait()
             return {"type": "http.disconnect"}
 
         status_code = 500
@@ -97,6 +99,8 @@ class _AsgiClient:
                 resp_headers = list(message.get("headers", []))
             elif message["type"] == "http.response.body":
                 chunks.append(message.get("body", b""))
+                if not message.get("more_body", False):
+                    done.set()
 
         await self.app(scope, receive, send)
 
@@ -431,6 +435,17 @@ class CapitalAppTestCase(unittest.TestCase):
         auth_cfg = prod_client.get("/api/auth/config").json()
         self.assertEqual(auth_cfg["default_dev_email"], "")
         self.assertEqual(auth_cfg["access_mode"], "open")
+
+        # Public legal pages and favicon work without auth
+        privacy = prod_client.get("/privacy")
+        self.assertEqual(privacy.status_code, 200)
+        self.assertIn("Política de Privacidade", privacy.text)
+        terms = prod_client.get("/terms")
+        self.assertEqual(terms.status_code, 200)
+        self.assertIn("Termos de Uso", terms.text)
+        fav = prod_client.get("/favicon.ico")
+        self.assertEqual(fav.status_code, 200)
+        self.assertTrue(fav.content.startswith(b"\x89PNG"))
 
     def test_multiuser_open_mode_strict_isolation(self) -> None:
         open_cfg = Settings(

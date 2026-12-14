@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Capital — Gestão Patrimonial</title>
   <meta name="description" content="Aplicação web para acompanhamento mensal e anual de patrimônio, evolução de saldos, estatísticas automáticas e projeções financeiras." />
+  <link rel="icon" type="image/png" href="/static/assets/oauth-logo-120x120-white.png" />
+  <link rel="apple-touch-icon" href="/static/assets/logo-512x512.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet" />
@@ -16,7 +18,9 @@
   <section id="auth-screen" class="auth-screen hidden" aria-label="Autenticação">
     <div class="auth-card">
       <div class="auth-brand">
-        <span class="brand-mark" aria-hidden="true">C</span>
+        <span class="brand-mark brand-mark-logo" aria-hidden="true">
+          <img src="/static/assets/oauth-logo-120x120-transparent.png" alt="" class="brand-logo-img" />
+        </span>
         <div>
           <p class="auth-eyebrow">GESTÃO PATRIMONIAL</p>
           <h1 class="auth-title">Capital</h1>
@@ -52,6 +56,12 @@
         <span>•</span>
         <span>Portfólio individual seguro com conta Google</span>
       </div>
+
+      <div class="auth-legal-links">
+        <a href="/privacy">Política de Privacidade</a>
+        <span>•</span>
+        <a href="/terms">Termos de Uso</a>
+      </div>
     </div>
   </section>
 
@@ -61,7 +71,9 @@
       <div class="topbar-inner">
         <div class="topbar-left">
           <a href="#home" class="brand-link" id="brand-home-link">
-            <span class="brand-mark" aria-hidden="true">C</span>
+            <span class="brand-mark brand-mark-logo" aria-hidden="true">
+              <img src="/static/assets/oauth-logo-120x120-transparent.png" alt="" class="brand-logo-img" />
+            </span>
             <span class="brand-text">
               <strong>Capital</strong>
               <small id="brand-workspace-name">Gestão Patrimonial</small>

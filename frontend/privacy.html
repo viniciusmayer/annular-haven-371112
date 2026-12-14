@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Política de Privacidade — Capital</title>
+  <meta name="description" content="Política de Privacidade da aplicação Capital — Gestão Patrimonial." />
+  <link rel="icon" type="image/png" href="/static/assets/oauth-logo-120x120-white.png" />
+  <link rel="apple-touch-icon" href="/static/assets/logo-512x512.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <main class="legal-page">
+    <div class="legal-card">
+      <header class="legal-header">
+        <a href="/" class="brand-link">
+          <span class="brand-mark brand-mark-logo" aria-hidden="true">
+            <img src="/static/assets/oauth-logo-120x120-transparent.png" alt="" class="brand-logo-img" />
+          </span>
+          <span class="brand-text">
+            <strong>Capital</strong>
+            <small>Gestão Patrimonial</small>
+          </span>
+        </a>
+        <a href="/" class="btn btn-secondary btn-sm">Voltar para o app</a>
+      </header>
+
+      <h1 class="legal-title">Política de Privacidade</h1>
+      <p class="legal-updated">Última atualização: 14 de dezembro de 2026</p>
+
+      <section class="legal-section">
+        <h2>1. Visão Geral</h2>
+        <p>
+          O <strong>Capital — Gestão Patrimonial</strong> é uma aplicação web de acompanhamento patrimonial
+          pessoal. Esta Política de Privacidade explica de forma transparente quais dados coletamos,
+          como os armazenamos e quais são os seus direitos conforme a Lei Geral de Proteção de Dados
+          (LGPD — Lei nº 13.709/2018).
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>2. Dados Coletados</h2>
+        <ul>
+          <li>
+            <strong>Autenticação via Conta Google (OAuth 2.0):</strong> utilizamos apenas os dados básicos
+            de identidade retornados pelo login do Google — identificador único da conta (<code>sub</code>),
+            endereço de e-mail verificado, nome de exibição e URL da foto de perfil. Não solicitamos acesso
+            ao seu Google Drive, Gmail, Agenda ou quaisquer outros dados sensíveis da sua conta Google.
+          </li>
+          <li>
+            <strong>Dados Patrimoniais Informados pelo Usuário:</strong> contas, instituições, saldos mensais,
+            registros anuais, ano de nascimento (opcional) e planilhas <code>.xlsx</code> que você escolher
+            cadastrar ou importar voluntariamente.
+          </li>
+        </ul>
+      </section>
+
+      <section class="legal-section">
+        <h2>3. Finalidade e Isolamento dos Dados</h2>
+        <p>
+          Os dados são utilizados exclusivamente para autenticar sua sessão, exibir seus gráficos e
+          estatísticas patrimoniais e permitir exportação de backups (JSON/CSV). Cada usuário possui um
+          portfólio (<code>workspace</code>) próprio e logicamente isolado no banco de dados
+          <strong>Google Cloud Firestore</strong> (hospedado na região <code>southamerica-east1</code>,
+          São Paulo — Brasil), protegido por comunicação criptografada HTTPS/TLS.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>4. Cookies</h2>
+        <p>
+          Utilizamos exclusivamente um cookie estritamente necessário de sessão autenticada
+          (<code>capital_session</code>, com atributos <code>HttpOnly</code>, <code>Secure</code> e
+          <code>SameSite=Lax</code>). Não utilizamos cookies de publicidade ou rastreamento de terceiros.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>5. Compartilhamento de Dados</h2>
+        <p>
+          Não vendemos, alugamos nem compartilhamos seus dados pessoais ou financeiros com terceiros,
+          exceto com a infraestrutura de hospedagem necessária à operação da aplicação (Google Cloud Platform)
+          ou mediante obrigação legal.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>6. Seus Direitos (Portabilidade e Exclusão)</h2>
+        <p>
+          Você pode exportar integralmente seus dados em formato JSON ou CSV diretamente dentro da
+          aplicação a qualquer momento. Para solicitar a exclusão definitiva da sua conta e de todos
+          os dados associados ao seu portfólio, envie um e-mail a partir da sua conta cadastrada para
+          <a href="mailto:viniciusmayer@gmail.com">viniciusmayer@gmail.com</a>.
+        </p>
+      </section>
+
+      <footer class="legal-footer">
+        <a href="/terms">Termos de Uso</a>
+        <span>•</span>
+        <a href="mailto:viniciusmayer@gmail.com">Contato: viniciusmayer@gmail.com</a>
+      </footer>
+    </div>
+  </main>
+</body>
+</html>
