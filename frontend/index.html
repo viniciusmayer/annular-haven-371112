@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/css/styles.css" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=20261214" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -19,7 +19,7 @@
     <div class="auth-card">
       <div class="auth-brand">
         <span class="brand-mark brand-mark-logo" aria-hidden="true">
-          <img src="/static/assets/oauth-logo-120x120-transparent.png" alt="" class="brand-logo-img" />
+          <img src="/static/assets/oauth-logo-120x120-transparent.png" alt="" width="36" height="36" class="brand-logo-img" />
         </span>
         <div>
           <p class="auth-eyebrow">GESTÃO PATRIMONIAL</p>
@@ -52,14 +52,12 @@
       </div>
 
       <div class="auth-meta">
-        <span>NoSQL: <strong id="auth-db-label">Firestore</strong></span>
-        <span>•</span>
         <span>Portfólio individual seguro com conta Google</span>
       </div>
 
       <div class="auth-legal-links">
         <a href="/privacy">Política de Privacidade</a>
-        <span>•</span>
+        <span aria-hidden="true">•</span>
         <a href="/terms">Termos de Uso</a>
       </div>
     </div>
@@ -72,7 +70,7 @@
         <div class="topbar-left">
           <a href="#home" class="brand-link" id="brand-home-link">
             <span class="brand-mark brand-mark-logo" aria-hidden="true">
-              <img src="/static/assets/oauth-logo-120x120-transparent.png" alt="" class="brand-logo-img" />
+              <img src="/static/assets/oauth-logo-120x120-transparent.png" alt="" width="24" height="24" class="brand-logo-img" />
             </span>
             <span class="brand-text">
               <strong>Capital</strong>
@@ -159,6 +157,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js"></script>
+  <script type="module" src="/static/js/app.js?v=20261214"></script>
 </body>
 </html>

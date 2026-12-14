@@ -114,9 +114,8 @@ function showAuthScreen() {
   document.getElementById('auth-screen').classList.remove('hidden');
 
   const cfg = state.authConfig || {};
-  document.getElementById('auth-gcp-project').textContent = cfg.gcp_project || 'annular-haven-371112';
-  document.getElementById('auth-db-label').textContent =
-    cfg.database && cfg.database.mode === 'gcp_cloud' ? 'Cloud Firestore' : 'Firestore Compat (Local)';
+  const gcpEl = document.getElementById('auth-gcp-project');
+  if (gcpEl) gcpEl.textContent = cfg.gcp_project || 'annular-haven-371112';
 
   setupGoogleSignIn(cfg.google_client_id);
 
