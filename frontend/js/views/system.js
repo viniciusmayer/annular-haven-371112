@@ -20,11 +20,12 @@ const EVENT_LABELS = {
   yearly_record_deleted: 'Lançamento Anual Removido',
   yearly_record_upserted: 'Histórico Anual Atualizado',
   manual_recompute: 'Recálculo Manual',
+  user_analytics_bootstrap: 'Inicialização do Usuário',
   startup_bootstrap: 'Inicialização do Sistema',
 };
 
 export function renderSystemView(container, ctx) {
-  const { bundle, authConfig, refreshAll, toast } = ctx;
+  const { user, bundle, authConfig, refreshAll, toast } = ctx;
   const meta = bundle.pipeline_meta || {};
   const runs = meta.recent_runs || [];
   const db = authConfig.database || {};
@@ -33,7 +34,7 @@ export function renderSystemView(container, ctx) {
     <div class="page-header">
       <div>
         <h1 class="page-title">Importação &amp; Rotinas Analíticas</h1>
-        <p class="page-subtitle">Importe planilhas <code>.xlsx</code>, exporte backups e acompanhe as rotinas estatísticas executadas automaticamente após cada escrita.</p>
+        <p class="page-subtitle">Escopo ativo: <strong>${escapeHtml((user && user.email) || '')}</strong> — importe planilhas <code>.xlsx</code>, exporte backups e acompanhe as rotinas estatísticas pós-gravação.</p>
       </div>
       <div class="header-actions">
         <button type="button" class="btn btn-primary" id="btn-manual-recompute">

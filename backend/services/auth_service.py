@@ -178,15 +178,31 @@ class AuthService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Modo de login local está desabilitado neste ambiente.",
             )
-        chosen_email = (email or (self.cfg.allowed_emails[0] if self.cfg.allowed_emails else "viniciusmayer@gmail.com")).strip().lower()
+        default_email = (
+            self.cfg.allowed_emails[0]
+            if self.cfg.allowed_emails
+            else self.cfg.default_owner_email
+        )
+        chosen_email = (email or default_email).strip().lower()
+        if "@" not in chosen_email or "." not in chosen_email.split("@")[-1]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Informe um endereço de e-mail válido.",
+            )
         if not self.is_email_allowed(chosen_email):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"O e-mail {chosen_email} não está na lista de contas autorizadas (ALLOWED_EMAILS).",
             )
+        default_name = (
+            "Eleonor Vinicius"
+            if chosen_email == "viniciusmayer@gmail.com"
+            else chosen_email.split("@")[0].replace(".", " ").title()
+        )
         return UserInfo(
+            id=chosen_email,
             email=chosen_email,
-            name=(name or "Eleonor Vinicius").strip(),
+            name=(name or default_name).strip(),
             picture="",
             auth_provider="dev",
         )

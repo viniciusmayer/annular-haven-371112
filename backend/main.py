@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
@@ -16,6 +15,7 @@ from backend.db.base import DocumentStore
 from backend.services.analytics_engine import AnalyticsEngine
 from backend.services.auth_service import AuthService
 from backend.services.portfolio_service import PortfolioService
+from backend.services.user_service import UserService
 
 
 FRONTEND_DIR = BASE_DIR / "frontend"
@@ -29,23 +29,25 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        app.state.analytics.ensure_materialized()
+        app.state.analytics.ensure_all_users_materialized()
         yield
 
     app = FastAPI(
         title=active_cfg.app_name,
-        version="1.0.0",
-        description="Aplicação web de gestão patrimonial mensal e anual com NoSQL (Firestore) e rotinas analíticas pós-gravação.",
+        version="1.1.0",
+        description="Aplicação web multi-usuário de gestão patrimonial mensal e anual com NoSQL (Firestore) e rotinas analíticas pós-gravação.",
         lifespan=lifespan,
     )
 
     doc_store = store or create_document_store(active_cfg)
+    user_service = UserService(doc_store, active_cfg)
     analytics_engine = AnalyticsEngine(doc_store, birth_year=active_cfg.birth_year)
     portfolio_service = PortfolioService(doc_store, analytics_engine)
     auth_service = AuthService(active_cfg)
 
     app.state.settings = active_cfg
     app.state.store = doc_store
+    app.state.users = user_service
     app.state.analytics = analytics_engine
     app.state.portfolio = portfolio_service
     app.state.auth = auth_service
@@ -66,7 +68,6 @@ def create_app(
             "database": doc_store.info(),
         }
 
-    # Serve static frontend assets
     if FRONTEND_DIR.exists():
         app.mount(
             "/static",

@@ -280,16 +280,26 @@ def import_xlsx_bytes(
     file_bytes: bytes,
     store: DocumentStore,
     analytics: AnalyticsEngine,
+    owner_email: str = "viniciusmayer@gmail.com",
     actor: str = "etl_importer",
     replace_existing: bool = False,
 ) -> dict[str, Any]:
     """
-    Parse EleonorVinicius-Capital.xlsx and load:
+    Parse EleonorVinicius-Capital.xlsx and load user-scoped:
+      - `users` (ensures owner_email exists)
       - `accounts`
       - `monthly_snapshots` (2020–2026+)
       - `yearly_history` (2010–2025)
-    Then immediately triggers `analytics.recompute(...)`.
+    Then immediately triggers `analytics.recompute(owner_email=...)`.
     """
+    from backend.db.base import normalize_email, scoped_doc_id
+    from backend.services.user_service import UserService
+
+    owner = normalize_email(owner_email)
+    user_service = UserService(store)
+    default_name = "Eleonor Vinicius" if owner == "viniciusmayer@gmail.com" else ""
+    user_service.get_or_create_user(email=owner, name=default_name, auth_provider="google")
+
     sheets = _read_xlsx_sheets(file_bytes)
     now = _utc_now_iso()
 
@@ -309,11 +319,12 @@ def import_xlsx_bytes(
         if acct_id not in accounts:
             accounts[acct_id] = {
                 "id": acct_id,
+                "owner_email": owner,
                 "institution": inst,
                 "account_type": atype,
                 "label": build_account_label(inst, atype),
                 "category": meta["category"],
-                "is_active": False,  # Determined after loading all months
+                "is_active": False,
                 "is_liability": meta["is_liability"],
                 "is_real_estate": meta["is_real_estate"],
                 "is_liquid": meta["is_liquid"],
@@ -339,7 +350,6 @@ def import_xlsx_bytes(
             key=_col_to_index,
         )
 
-        # Build ordered list of data columns with inferred dates when a header is missing (e.g. col BP = 2025-05)
         month_cols: list[tuple[str, str, str]] = []
         raw_candidates: list[tuple[str, str | None]] = []
         for col in all_cols:
@@ -362,7 +372,6 @@ def import_xlsx_bytes(
             if dt or has_numeric:
                 raw_candidates.append((col, dt))
 
-        # Infer missing dates between neighbors (e.g. BP between 2025-04-01 and 2025-06-01 -> 2025-05-01)
         for i, (col, dt) in enumerate(raw_candidates):
             if dt is None and i > 0 and raw_candidates[i - 1][1]:
                 prev_d = datetime.date.fromisoformat(raw_candidates[i - 1][1])
@@ -372,7 +381,6 @@ def import_xlsx_bytes(
             if dt:
                 month_cols.append((col, dt[:7], dt))
 
-        # Parse each account row (rows 4+)
         row_acct_ids: dict[int, str] = {}
         for rnum in sorted(cm_rows.keys()):
             if rnum < 4:
@@ -399,6 +407,7 @@ def import_xlsx_bytes(
             if entries:
                 snapshots[ym] = {
                     "id": ym,
+                    "owner_email": owner,
                     "month": ym,
                     "reference_date": ref_date,
                     "entries": entries,
@@ -410,7 +419,7 @@ def import_xlsx_bytes(
                     "updated_by": actor,
                 }
 
-    # 2. Load capital-monthly-2020 and capital-monthly-2021 (long table format)
+    # 2. Load capital-monthly-2020 and capital-monthly-2021
     for sheet_name in ("capital-monthly-2020", "capital-monthly-2021"):
         rows = sheets.get(sheet_name, {})
         if not rows:
@@ -436,10 +445,10 @@ def import_xlsx_bytes(
             entries[acct_id] = round(entries.get(acct_id, 0.0) + val, 2)
 
         for ym, (ref_d, entries) in monthly_buckets.items():
-            # Don't overwrite if capital-monthly already populated this month
             if ym not in snapshots and entries:
                 snapshots[ym] = {
                     "id": ym,
+                    "owner_email": owner,
                     "month": ym,
                     "reference_date": ref_d,
                     "entries": entries,
@@ -451,7 +460,7 @@ def import_xlsx_bytes(
                     "updated_by": actor,
                 }
 
-    # 3. Mark accounts as active if they appeared in the latest 2 snapshots (or have non-zero balance in latest 3)
+    # 3. Mark active accounts
     sorted_months = sorted(snapshots.keys())
     recent_2 = sorted_months[-2:] if sorted_months else []
     recent_3 = sorted_months[-3:] if sorted_months else []
@@ -484,11 +493,15 @@ def import_xlsx_bytes(
                 liab_val = round(float(row["K"]), 2)
         except ValueError:
             pass
-        # Preserve the 2021 spreadsheet adjustment (-200000 in diff formula)
         adjustment = 200000.0 if year == 2021 else 0.0
-        notes = "Ajuste de R$ 200.000 na incorporação imobiliária (conforme planilha original)" if year == 2021 else ""
+        notes = (
+            "Ajuste de R$ 200.000 na incorporação imobiliária (conforme planilha original)"
+            if year == 2021
+            else ""
+        )
         yearly_records[str(year)] = {
             "id": str(year),
+            "owner_email": owner,
             "year": year,
             "capital": capital,
             "spreadsheet_capital": capital,
@@ -497,27 +510,39 @@ def import_xlsx_bytes(
             "adjustment": adjustment,
             "notes": notes,
             "source": "xlsx:capital-yearly",
+            "created_at": now,
             "updated_at": now,
+            "updated_by": actor,
         }
 
-    # Persist to NoSQL DocumentStore
+    # Persist scoped only to owner_email
     if replace_existing:
-        store.clear_collection(COL_ACCOUNTS)
-        store.clear_collection(COL_SNAPSHOTS)
-        store.clear_collection(COL_YEARLY)
+        store.clear_collection(COL_ACCOUNTS, owner_email=owner)
+        store.clear_collection(COL_SNAPSHOTS, owner_email=owner)
+        store.clear_collection(COL_YEARLY, owner_email=owner)
 
-    store.batch_set(COL_ACCOUNTS, accounts)
-    store.batch_set(COL_SNAPSHOTS, snapshots)
-    store.batch_set(COL_YEARLY, yearly_records)
+    store.batch_set(
+        COL_ACCOUNTS,
+        {scoped_doc_id(owner, k): v for k, v in accounts.items()},
+    )
+    store.batch_set(
+        COL_SNAPSHOTS,
+        {scoped_doc_id(owner, k): v for k, v in snapshots.items()},
+    )
+    store.batch_set(
+        COL_YEARLY,
+        {scoped_doc_id(owner, k): v for k, v in yearly_records.items()},
+    )
 
-    # Trigger post-write analytics routine!
     run_record = analytics.recompute(
+        owner_email=owner,
         trigger_event="spreadsheet_imported",
         triggered_by=actor,
         target_ref=f"{len(snapshots)}_months",
     )
 
     return {
+        "owner_email": owner,
         "accounts_imported": len(accounts),
         "active_accounts": sum(1 for a in accounts.values() if a["is_active"]),
         "months_imported": len(snapshots),
@@ -532,6 +557,7 @@ def import_xlsx_file(
     xlsx_path: str | Path,
     store: DocumentStore,
     analytics: AnalyticsEngine,
+    owner_email: str = "viniciusmayer@gmail.com",
     actor: str = "cli_seed",
     replace_existing: bool = True,
 ) -> dict[str, Any]:
@@ -540,6 +566,7 @@ def import_xlsx_file(
         file_bytes=data,
         store=store,
         analytics=analytics,
+        owner_email=owner_email,
         actor=actor,
         replace_existing=replace_existing,
     )

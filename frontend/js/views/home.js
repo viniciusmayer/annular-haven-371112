@@ -18,6 +18,17 @@ export function renderMilestonesBlockHtml(ov, stats) {
   const slope = stats.trend_monthly_slope_24m;
   const milestones = ov.milestones || [];
 
+  if (milestones.length === 0) {
+    return `
+      <div class="milestone-list">
+        <div class="card-title" style="font-size:13.5px;">Metas de Patrimônio (Marcos)</div>
+        <div class="milestone-explainer">
+          Lance seu primeiro mês em <strong>Mensal → Lançamentos</strong> para acompanhar automaticamente o progresso e a estimativa de prazo até os próximos marcos patrimoniais.
+        </div>
+      </div>
+    `;
+  }
+
   return `
     <div class="milestone-list">
       <div class="card-title" style="font-size:13.5px;">Metas de Patrimônio (Marcos)</div>
@@ -180,24 +191,28 @@ export function renderHomeView(container, ctx) {
               </tr>
             </thead>
             <tbody>
-              ${recentMonths
-                .map((m) => {
-                  const cls = (m.mom_diff || 0) >= 0 ? 'positive' : 'negative';
-                  return `
-                    <tr>
-                      <td><strong>${formatMonth(m.month)}</strong></td>
-                      <td class="num"><strong>${formatBRL(m.total)}</strong></td>
-                      <td class="num ${cls}">
-                        ${m.mom_diff !== null ? `${formatBRL(m.mom_diff, { signed: true, compact: true })} (${formatPct(m.mom_pct)})` : '—'}
-                      </td>
-                      <td class="num muted">${m.account_count}</td>
-                      <td class="num">
-                        <button type="button" class="btn btn-ghost btn-sm" data-edit-month="${m.month}">Editar</button>
-                      </td>
-                    </tr>
-                  `;
-                })
-                .join('')}
+              ${
+                recentMonths.length === 0
+                  ? '<tr><td colspan="5" class="muted" style="text-align:center; padding:18px;">Nenhum lançamento mensal ainda. Clique em <strong>+ Lançar Mês</strong> para começar.</td></tr>'
+                  : recentMonths
+                      .map((m) => {
+                        const cls = (m.mom_diff || 0) >= 0 ? 'positive' : 'negative';
+                        return `
+                          <tr>
+                            <td><strong>${formatMonth(m.month)}</strong></td>
+                            <td class="num"><strong>${formatBRL(m.total)}</strong></td>
+                            <td class="num ${cls}">
+                              ${m.mom_diff !== null ? `${formatBRL(m.mom_diff, { signed: true, compact: true })} (${formatPct(m.mom_pct)})` : '—'}
+                            </td>
+                            <td class="num muted">${m.account_count}</td>
+                            <td class="num">
+                              <button type="button" class="btn btn-ghost btn-sm" data-edit-month="${m.month}">Editar</button>
+                            </td>
+                          </tr>
+                        `;
+                      })
+                      .join('')
+              }
             </tbody>
           </table>
         </div>

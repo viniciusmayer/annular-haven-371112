@@ -18,14 +18,14 @@ def _parse_bool(value: str | None, default: bool = False) -> bool:
 
 
 def _parse_csv(value: str | None, default: list[str]) -> list[str]:
-    if not value:
+    if value is None:
         return default
     return [item.strip().lower() for item in value.split(",") if item.strip()]
 
 
 @dataclass(frozen=True)
 class Settings:
-    app_name: str = "Capital — Eleonor & Vinicius"
+    app_name: str = "Capital — Gestão Patrimonial"
     gcp_project: str = field(
         default_factory=lambda: os.getenv("GCP_PROJECT", "annular-haven-371112")
     )
@@ -46,11 +46,17 @@ class Settings:
     google_client_id: str = field(
         default_factory=lambda: os.getenv("GOOGLE_CLIENT_ID", "").strip()
     )
+    # Empty list allows any verified Google account (auto-created in `users` on first login).
+    # Set ALLOWED_EMAILS="a@gmail.com,b@gmail.com" to restrict to specific accounts.
     allowed_emails: list[str] = field(
-        default_factory=lambda: _parse_csv(
-            os.getenv("ALLOWED_EMAILS"),
-            default=["viniciusmayer@gmail.com"],
+        default_factory=lambda: _parse_csv(os.getenv("ALLOWED_EMAILS"), default=[])
+    )
+    default_owner_email: str = field(
+        default_factory=lambda: os.getenv(
+            "DEFAULT_OWNER_EMAIL", "viniciusmayer@gmail.com"
         )
+        .strip()
+        .lower()
     )
     session_secret: str = field(
         default_factory=lambda: os.getenv("SESSION_SECRET")
@@ -59,7 +65,6 @@ class Settings:
     session_ttl_hours: int = field(
         default_factory=lambda: int(os.getenv("SESSION_TTL_HOURS", "168"))
     )
-    # Dev bypass is only enabled when explicitly requested or when GOOGLE_CLIENT_ID is empty in local dev
     dev_auth_bypass: bool = field(
         default_factory=lambda: _parse_bool(
             os.getenv("DEV_AUTH_BYPASS"),
@@ -70,7 +75,7 @@ class Settings:
         default_factory=lambda: _parse_bool(os.getenv("COOKIE_SECURE"), default=False)
     )
 
-    # Portfolio metadata
+    # Portfolio defaults
     birth_year: int = field(
         default_factory=lambda: int(os.getenv("PORTFOLIO_BIRTH_YEAR", "1984"))
     )

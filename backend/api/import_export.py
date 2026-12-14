@@ -1,4 +1,4 @@
-"""Import (.xlsx spreadsheet) and export (JSON / CSV) endpoints."""
+"""Import (.xlsx spreadsheet) and export (JSON / CSV) endpoints (user-scoped)."""
 
 from __future__ import annotations
 
@@ -43,6 +43,7 @@ async def upload_and_import_xlsx(
             file_bytes=raw,
             store=store,
             analytics=analytics,
+            owner_email=user.email,
             actor=user.email,
             replace_existing=replace_existing,
         )
@@ -55,16 +56,19 @@ async def upload_and_import_xlsx(
 
 @router.get("/export/json")
 def export_full_json(
-    _user: UserInfo = Depends(require_auth),
+    user: UserInfo = Depends(require_auth),
     store: DocumentStore = Depends(get_store),
 ):
     payload = {
-        "accounts": store.list_docs(COL_ACCOUNTS),
+        "owner_email": user.email,
+        "accounts": store.list_docs(COL_ACCOUNTS, owner_email=user.email),
         "monthly_snapshots": sorted(
-            store.list_docs(COL_SNAPSHOTS), key=lambda x: x.get("month", "")
+            store.list_docs(COL_SNAPSHOTS, owner_email=user.email),
+            key=lambda x: x.get("month", ""),
         ),
         "yearly_history": sorted(
-            store.list_docs(COL_YEARLY), key=lambda x: int(x.get("year", 0))
+            store.list_docs(COL_YEARLY, owner_email=user.email),
+            key=lambda x: int(x.get("year", 0)),
         ),
     }
     return Response(
@@ -76,17 +80,16 @@ def export_full_json(
 
 @router.get("/export/csv")
 def export_monthly_matrix_csv(
-    _user: UserInfo = Depends(require_auth),
+    user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):
-    accounts = portfolio.list_accounts(include_inactive=True)
-    snapshots = sorted(portfolio.list_snapshots(), key=lambda x: x["month"])
+    accounts = portfolio.list_accounts(owner_email=user.email, include_inactive=True)
+    snapshots = sorted(portfolio.list_snapshots(owner_email=user.email), key=lambda x: x["month"])
     buf = io.StringIO()
     writer = csv.writer(buf)
     header = ["Instituição", "Tipo", "Categoria"] + [s["month"] for s in snapshots]
     writer.writerow(header)
 
-    # Total row
     writer.writerow(
         ["TOTAL", "", "Patrimônio Líquido"] + [f"{s.get('total', 0):.2f}" for s in snapshots]
     )

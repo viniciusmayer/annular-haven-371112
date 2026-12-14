@@ -83,7 +83,7 @@ function setupGoogleSignIn(clientId) {
           try {
             const res = await api.loginGoogle(response.credential);
             state.user = res.user;
-            await enterApp();
+            await enterApp(Boolean(res.user_created));
           } catch (err) {
             showAuthError(err.message || 'Falha no login com Google.');
           }
@@ -121,7 +121,10 @@ function showAuthScreen() {
   const devBox = document.getElementById('dev-login-section');
   if (cfg.dev_auth_bypass) {
     devBox.classList.remove('hidden');
-    document.getElementById('dev-login-email').textContent = cfg.default_dev_email || 'viniciusmayer@gmail.com';
+    const defaultEmail = cfg.default_dev_email || 'viniciusmayer@gmail.com';
+    const inp = document.getElementById('dev-email-input');
+    if (inp && !inp.value) inp.value = defaultEmail;
+    document.getElementById('dev-login-email').textContent = (inp && inp.value.trim()) || defaultEmail;
   } else {
     devBox.classList.add('hidden');
   }
@@ -130,8 +133,11 @@ function showAuthScreen() {
 function updateTopbarUser() {
   const u = state.user;
   if (!u) return;
+  document.title = `Capital — ${u.name || u.email}`;
   document.getElementById('user-name').textContent = u.name || u.email;
   document.getElementById('user-email').textContent = u.email;
+  const brandOwner = document.getElementById('brand-owner-label');
+  if (brandOwner) brandOwner.textContent = u.name || u.email;
   const avatar = document.getElementById('user-avatar');
   const initials = document.getElementById('user-initials');
   if (u.picture) {
@@ -298,6 +304,7 @@ async function navigate(rawRoute, params = {}) {
 
   const main = document.getElementById('main-content');
   const ctx = {
+    user: state.user,
     bundle: state.bundle,
     accountsData: state.accountsData,
     authConfig: state.authConfig,
@@ -327,13 +334,16 @@ async function navigate(rawRoute, params = {}) {
   }
 }
 
-async function enterApp() {
+async function enterApp(userCreated = false) {
   document.getElementById('auth-screen').classList.add('hidden');
   document.getElementById('app-shell').classList.remove('hidden');
   updateTopbarUser();
 
   try {
     await refreshAll();
+    if (userCreated) {
+      toast(`Bem-vindo! Usuário ${state.user.email} criado automaticamente.`, 'success');
+    }
     const initialHash = (window.location.hash || '#home').replace('#', '');
     await navigate(initialHash || 'home');
   } catch (err) {
@@ -387,17 +397,31 @@ function bindGlobalEvents() {
   document.getElementById('btn-logout').addEventListener('click', async () => {
     await api.logout();
     state.user = null;
+    document.title = 'Capital — Gestão Patrimonial';
+    window.history.replaceState(null, '', '#home');
     showAuthScreen();
     toast('Sessão encerrada.', 'success');
   });
 
-  document.getElementById('btn-dev-login').addEventListener('click', async () => {
+  const devEmailInput = document.getElementById('dev-email-input');
+  if (devEmailInput) {
+    devEmailInput.addEventListener('input', () => {
+      document.getElementById('dev-login-email').textContent =
+        devEmailInput.value.trim() || 'viniciusmayer@gmail.com';
+    });
+  }
+
+  document.getElementById('dev-login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
     showAuthError('');
     try {
-      const email = state.authConfig && state.authConfig.default_dev_email;
-      const res = await api.loginDev(email, 'Eleonor Vinicius');
+      const email =
+        (devEmailInput && devEmailInput.value.trim()) ||
+        (state.authConfig && state.authConfig.default_dev_email) ||
+        'viniciusmayer@gmail.com';
+      const res = await api.loginDev(email, null);
       state.user = res.user;
-      await enterApp();
+      await enterApp(Boolean(res.user_created));
     } catch (err) {
       showAuthError(err.message || 'Erro no login local.');
     }

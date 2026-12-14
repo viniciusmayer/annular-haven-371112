@@ -9,15 +9,14 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from backend.db.base import DocumentStore
+from backend.db.base import DocumentStore, normalize_email
 
 
 class LocalDocumentStore(DocumentStore):
     """
     Persistent, thread-safe NoSQL document store stored as one JSON collection
     file per Firestore collection (`<data_dir>/<collection>.json`).
-    Provides exact API parity with `FirestoreStore` for zero-setup local usage
-    and automated testing.
+    Provides exact API parity with `FirestoreStore` including owner_email filtering.
     """
 
     backend_name = "local_nosql_firestore_compat"
@@ -75,10 +74,19 @@ class LocalDocumentStore(DocumentStore):
             self._save_collection(collection, col)
             return True
 
-    def list_docs(self, collection: str) -> list[dict[str, Any]]:
+    def list_docs(
+        self, collection: str, owner_email: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._lock:
             col = self._load_collection(collection)
-            return [copy.deepcopy(doc) for doc in col.values()]
+            if owner_email is None:
+                return [copy.deepcopy(doc) for doc in col.values()]
+            target = normalize_email(owner_email)
+            return [
+                copy.deepcopy(doc)
+                for doc in col.values()
+                if normalize_email(str(doc.get("owner_email", ""))) == target
+            ]
 
     def batch_set(self, collection: str, docs: dict[str, dict[str, Any]]) -> None:
         with self._lock:
@@ -87,12 +95,24 @@ class LocalDocumentStore(DocumentStore):
                 col[doc_id] = copy.deepcopy(payload)
             self._save_collection(collection, col)
 
-    def clear_collection(self, collection: str) -> int:
+    def clear_collection(
+        self, collection: str, owner_email: str | None = None
+    ) -> int:
         with self._lock:
             col = self._load_collection(collection)
-            count = len(col)
-            self._save_collection(collection, {})
-            return count
+            if owner_email is None:
+                count = len(col)
+                self._save_collection(collection, {})
+                return count
+            target = normalize_email(owner_email)
+            remaining = {
+                k: v
+                for k, v in col.items()
+                if normalize_email(str(v.get("owner_email", ""))) != target
+            }
+            deleted = len(col) - len(remaining)
+            self._save_collection(collection, remaining)
+            return deleted
 
     def info(self) -> dict[str, Any]:
         return {

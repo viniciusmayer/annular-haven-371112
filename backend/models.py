@@ -1,10 +1,10 @@
-"""Pydantic schemas for Capital portfolio API and NoSQL documents."""
+"""Pydantic schemas for Capital portfolio API and NoSQL documents (user-scoped)."""
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
-import re
 
 
 ACCOUNT_CATEGORIES = (
@@ -18,6 +18,20 @@ ACCOUNT_CATEGORIES = (
     "Passivos & Dívidas",
     "Outros",
 )
+
+
+class UserDoc(BaseModel):
+    id: str
+    email: str
+    name: str
+    picture: str = ""
+    auth_provider: Literal["google", "dev"] = "google"
+    birth_year: int = 1984
+    currency: str = "BRL"
+    is_active: bool = True
+    created_at: str
+    updated_at: str
+    last_login_at: str
 
 
 class AccountCreate(BaseModel):
@@ -47,6 +61,7 @@ class AccountUpdate(BaseModel):
 
 class AccountDoc(BaseModel):
     id: str
+    owner_email: str
     institution: str
     account_type: str = ""
     label: str
@@ -86,6 +101,20 @@ class MonthlySnapshotUpsert(BaseModel):
         return v
 
 
+class MonthlySnapshotDoc(BaseModel):
+    id: str
+    owner_email: str
+    month: str
+    reference_date: str
+    entries: dict[str, float] = Field(default_factory=dict)
+    total: float = 0.0
+    notes: str = ""
+    source: str = "manual"
+    created_at: str
+    updated_at: str
+    updated_by: str = ""
+
+
 class SingleBalancePatch(BaseModel):
     account_id: str
     value: float | None = Field(
@@ -102,6 +131,21 @@ class YearlyRecordUpsert(BaseModel):
     notes: str = ""
 
 
+class YearlyRecordDoc(BaseModel):
+    id: str
+    owner_email: str
+    year: int
+    capital: float
+    assets: float | None = None
+    liabilities: float | None = None
+    adjustment: float = 0.0
+    notes: str = ""
+    source: str = "manual"
+    created_at: str
+    updated_at: str
+    updated_by: str = ""
+
+
 class GoogleAuthRequest(BaseModel):
     credential: str = Field(..., min_length=10)
 
@@ -112,14 +156,18 @@ class DevLoginRequest(BaseModel):
 
 
 class UserInfo(BaseModel):
+    id: str = ""
     email: str
     name: str
     picture: str = ""
     auth_provider: Literal["google", "dev"] = "google"
+    birth_year: int = 1984
+    is_new_user: bool = False
 
 
 class AnalyticsRunRecord(BaseModel):
     run_id: str
+    owner_email: str
     trigger_event: str
     triggered_by: str
     target_ref: str = ""

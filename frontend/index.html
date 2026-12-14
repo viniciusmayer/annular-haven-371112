@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Capital — Gestão Patrimonial | Eleonor &amp; Vinicius</title>
+  <title>Capital — Gestão Patrimonial</title>
   <meta name="description" content="Aplicação web para acompanhamento mensal e anual de patrimônio, evolução de saldos, estatísticas automáticas e projeções financeiras." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -39,18 +39,24 @@
 
       <div id="dev-login-section" class="dev-login-box hidden">
         <div class="divider"><span>ou acesso local de desenvolvimento</span></div>
-        <button id="btn-dev-login" type="button" class="btn btn-primary btn-full">
-          Entrar como <span id="dev-login-email">viniciusmayer@gmail.com</span>
-        </button>
+        <form id="dev-login-form" style="display:flex; flex-direction:column; gap:10px;">
+          <div>
+            <label class="field-label" for="dev-email-input">E-mail da conta</label>
+            <input type="text" id="dev-email-input" value="viniciusmayer@gmail.com" placeholder="seu-email@gmail.com" style="width:100%;" required />
+          </div>
+          <button id="btn-dev-login" type="submit" class="btn btn-primary btn-full">
+            Entrar como <span id="dev-login-email">viniciusmayer@gmail.com</span>
+          </button>
+        </form>
         <p class="auth-footnote">
-          Disponível apenas com <code>DEV_AUTH_BYPASS=true</code> e restrito à lista de e-mails autorizados (<code>ALLOWED_EMAILS</code>).
+          Usuários novos são criados automaticamente na base com portfólio isolado.
         </p>
       </div>
 
       <div class="auth-meta">
         <span>NoSQL: <strong id="auth-db-label">Firestore</strong></span>
         <span>•</span>
-        <span>Acesso restrito por conta Google</span>
+        <span>Dados isolados por conta Google</span>
       </div>
     </div>
   </section>
@@ -64,7 +70,7 @@
             <span class="brand-mark" aria-hidden="true">C</span>
             <span class="brand-text">
               <strong>Capital</strong>
-              <small>Eleonor &amp; Vinicius</small>
+              <small id="brand-owner-label">Gestão Patrimonial</small>
             </span>
           </a>
 
