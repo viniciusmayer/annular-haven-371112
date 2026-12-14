@@ -19,7 +19,9 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from backend.config import Settings
 from backend.db.local_store import LocalDocumentStore
 from backend.main import create_app
+from backend.services.analytics_engine import AnalyticsEngine
 from backend.services.spreadsheet_importer import import_xlsx_file
+from scripts.migrate_to_multiuser import migrate_legacy_root_to_workspace
 
 
 SCRATCH_XLSX = Path(
@@ -151,6 +153,7 @@ class CapitalAppTestCase(unittest.TestCase):
         self.cfg = Settings(
             db_backend="local",
             local_data_dir=Path(self.tmpdir.name),
+            access_mode="allowlist",
             google_client_id="test-google-client-id.apps.googleusercontent.com",
             allowed_emails=["viniciusmayer@gmail.com"],
             session_secret="super-secret-test-key-with-more-than-32-chars",
@@ -286,10 +289,13 @@ class CapitalAppTestCase(unittest.TestCase):
         if not SCRATCH_XLSX.is_file():
             self.skipTest("Spreadsheet fixture not present")
 
+        self._login_dev()
+        ws = self.client.get("/api/workspace").json()["workspace"]
+        scoped_store = self.store.for_workspace(ws["id"])
         summary = import_xlsx_file(
             SCRATCH_XLSX,
-            store=self.store,
-            analytics=self.app.state.analytics,
+            store=scoped_store,
+            analytics=AnalyticsEngine(scoped_store, birth_year=1984),
             actor="unittest",
             replace_existing=True,
         )
@@ -366,6 +372,235 @@ class CapitalAppTestCase(unittest.TestCase):
             self.client.get("/api/analytics/yearly").json()["summary"]["latest_year"],
             2024,
         )
+
+    def test_production_hardening_and_security_headers(self) -> None:
+        health = self.client.get("/api/health")
+        self.assertEqual(health.status_code, 200)
+        hdrs = {k.decode("latin1").lower(): v.decode("latin1") for k, v in health.raw_headers}
+        self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
+        self.assertEqual(hdrs.get("x-frame-options"), "DENY")
+        self.assertEqual(hdrs.get("cross-origin-opener-policy"), "same-origin-allow-popups")
+
+        # Unsafe Cloud Run configuration must fail fast
+        unsafe_cfg = Settings(
+            db_backend="local",
+            local_data_dir=Path(self.tmpdir.name),
+            is_cloud_run=True,
+            dev_auth_bypass=True,
+            google_client_id="client-id",
+            cookie_secure=True,
+            session_secret="a" * 40,
+        )
+        with self.assertRaises(RuntimeError):
+            create_app(cfg=unsafe_cfg, store=self.store)
+
+        # Missing short session secret in Cloud Run must fail fast
+        short_secret_cfg = Settings(
+            db_backend="local",
+            local_data_dir=Path(self.tmpdir.name),
+            is_cloud_run=True,
+            dev_auth_bypass=False,
+            google_client_id="client-id",
+            cookie_secure=True,
+            session_secret="short",
+        )
+        with self.assertRaises(RuntimeError):
+            create_app(cfg=short_secret_cfg, store=self.store)
+
+        # Valid Cloud Run config disables docs, hides dev email & sets HSTS
+        prod_cfg = Settings(
+            db_backend="local",
+            local_data_dir=Path(self.tmpdir.name),
+            is_cloud_run=True,
+            enable_api_docs=False,
+            access_mode="open",
+            dev_auth_bypass=False,
+            google_client_id="client-id.apps.googleusercontent.com",
+            allowed_emails=[],
+            cookie_secure=True,
+            session_secret="x" * 48,
+        )
+        prod_app = create_app(cfg=prod_cfg, store=self.store)
+        prod_client = _AsgiClient(prod_app)
+        prod_health = prod_client.get("/api/health")
+        prod_hdrs = {k.decode("latin1").lower(): v.decode("latin1") for k, v in prod_health.raw_headers}
+        self.assertIn("strict-transport-security", prod_hdrs)
+        self.assertEqual(prod_client.get("/openapi.json").status_code, 200)  # SPA fallback serves index.html, not OpenAPI JSON
+        self.assertNotIn("openapi", prod_client.get("/openapi.json").text[:60].lower())
+        self.assertEqual(prod_client.post("/api/auth/dev-login", json={}).status_code, 403)
+        auth_cfg = prod_client.get("/api/auth/config").json()
+        self.assertEqual(auth_cfg["default_dev_email"], "")
+        self.assertEqual(auth_cfg["access_mode"], "open")
+
+    def test_multiuser_open_mode_strict_isolation(self) -> None:
+        open_cfg = Settings(
+            db_backend="local",
+            local_data_dir=Path(self.tmpdir.name),
+            access_mode="open",
+            google_client_id="open-client.apps.googleusercontent.com",
+            allowed_emails=[],
+            session_secret="multiuser-secret-key-with-at-least-32-chars",
+            dev_auth_bypass=False,
+            cookie_secure=False,
+        )
+        open_store = LocalDocumentStore(Path(self.tmpdir.name) / "open_db")
+        open_app = create_app(cfg=open_cfg, store=open_store)
+
+        priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        jwks = {"k1": _pub_jwk(priv, "k1")}
+        now = int(time.time())
+
+        alice_jwt = _build_signed_rs256_jwt(
+            priv,
+            {
+                "iss": "https://accounts.google.com",
+                "aud": open_cfg.google_client_id,
+                "exp": now + 3600,
+                "sub": "google-sub-alice-001",
+                "email": "alice@example.com",
+                "email_verified": True,
+                "name": "Alice Silva",
+            },
+            kid="k1",
+        )
+        bob_jwt = _build_signed_rs256_jwt(
+            priv,
+            {
+                "iss": "https://accounts.google.com",
+                "aud": open_cfg.google_client_id,
+                "exp": now + 3600,
+                "sub": "google-sub-bob-002",
+                "email": "bob@example.com",
+                "email_verified": True,
+                "name": "Bob Souza",
+            },
+            kid="k1",
+        )
+
+        alice = _AsgiClient(open_app)
+        bob = _AsgiClient(open_app)
+
+        with patch.object(open_app.state.auth, "_fetch_google_jwks", return_value=jwks):
+            ra = alice.post("/api/auth/google", json={"credential": alice_jwt})
+            rb = bob.post("/api/auth/google", json={"credential": bob_jwt})
+            self.assertEqual(ra.status_code, 200)
+            self.assertEqual(rb.status_code, 200)
+
+        ws_a = ra.json()["workspace"]
+        ws_b = rb.json()["workspace"]
+        self.assertNotEqual(ws_a["id"], ws_b["id"])
+        self.assertIsNone(ws_a["birth_year"])
+        self.assertIsNone(ws_b["birth_year"])
+
+        # Alice creates account, monthly snapshot (50k) and yearly record (2025: 50k)
+        acct_a = alice.post(
+            "/api/accounts",
+            json={"institution": "Nubank", "account_type": "Reserva", "category": "Caixa & Liquidez"},
+        ).json()["account"]["id"]
+        alice.put("/api/snapshots/2026-01", json={"month": "2026-01", "entries": {acct_a: 50000.0}})
+        alice.put("/api/yearly/2025", json={"year": 2025, "capital": 50000.0})
+
+        # Bob creates account, monthly snapshot (12k) and yearly record (2025: 12k)
+        acct_b = bob.post(
+            "/api/accounts",
+            json={"institution": "Itaú", "account_type": "CC", "category": "Caixa & Liquidez"},
+        ).json()["account"]["id"]
+        bob.put("/api/snapshots/2026-01", json={"month": "2026-01", "entries": {acct_b: 12000.0}})
+        bob.put("/api/yearly/2025", json={"year": 2025, "capital": 12000.0})
+
+        # Verify strict isolation on overview, accounts, CSV, JSON, and cross-tenant mutations
+        ov_a = alice.get("/api/analytics/overview").json()
+        ov_b = bob.get("/api/analytics/overview").json()
+        self.assertAlmostEqual(ov_a["current_net_worth"], 50000.0)
+        self.assertAlmostEqual(ov_b["current_net_worth"], 12000.0)
+        # Adaptive milestones for 12k should include 25k (not 500k+)
+        self.assertEqual(ov_b["milestones"][0]["target"], 25000)
+
+        self.assertEqual(len(alice.get("/api/accounts").json()["items"]), 1)
+        self.assertEqual(len(bob.get("/api/accounts").json()["items"]), 1)
+        self.assertEqual(bob.delete(f"/api/accounts/{acct_a}").status_code, 404)
+        self.assertNotIn("Nubank", bob.get("/api/data/export/csv").text)
+        self.assertNotIn("Itaú", alice.get("/api/data/export/csv").text)
+
+        # Updating Alice's birth_year recomputes only Alice's age
+        upd = alice.patch("/api/workspace", json={"name": "Patrimônio Alice", "birth_year": 1990})
+        self.assertEqual(upd.status_code, 200)
+        self.assertEqual(upd.json()["workspace"]["name"], "Patrimônio Alice")
+        yr_a = alice.get("/api/analytics/yearly").json()["items"]
+        yr_b = bob.get("/api/analytics/yearly").json()["items"]
+        self.assertEqual(yr_a[0]["age"], 35)
+        self.assertIsNone(yr_b[0]["age"])
+
+    def test_legacy_migration_and_workspace_adoption(self) -> None:
+        mig_store = LocalDocumentStore(Path(self.tmpdir.name) / "mig_db")
+        # Seed legacy single-tenant root collections
+        mig_store.set_doc(
+            "accounts",
+            "nubank_cc",
+            {"id": "nubank_cc", "institution": "Nubank", "account_type": "CC", "label": "Nubank — CC", "category": "Caixa & Liquidez", "is_active": True},
+        )
+        mig_store.set_doc(
+            "monthly_snapshots",
+            "2026-12",
+            {"id": "2026-12", "month": "2026-12", "entries": {"nubank_cc": 99999.0}, "total": 99999.0},
+        )
+        mig_store.set_doc(
+            "yearly_history",
+            "2025",
+            {"id": "2025", "year": 2025, "capital": 80000.0},
+        )
+
+        res = migrate_legacy_root_to_workspace(
+            mig_store,
+            workspace_id="ws_vinicius_capital",
+            owner_email="viniciusmayer@gmail.com",
+            workspace_name="Eleonor & Vinicius",
+            birth_year=1984,
+            cleanup_legacy=False,
+        )
+        self.assertEqual(res["copied_counts"]["accounts"], 1)
+        self.assertEqual(res["copied_counts"]["monthly_snapshots"], 1)
+        self.assertEqual(res["copied_counts"]["yearly_history"], 1)
+        # Legacy root docs preserved when cleanup_legacy=False
+        self.assertEqual(len(mig_store.list_docs("accounts")), 1)
+
+        # Now user logs in via Google RS256 with a fresh Google sub -> automatically adopts migrated workspace!
+        cfg = Settings(
+            db_backend="local",
+            local_data_dir=Path(self.tmpdir.name) / "mig_db",
+            access_mode="open",
+            google_client_id="mig-client.apps.googleusercontent.com",
+            session_secret="migration-test-secret-with-more-than-32-chars",
+            dev_auth_bypass=False,
+            cookie_secure=False,
+        )
+        app = create_app(cfg=cfg, store=mig_store)
+        client = _AsgiClient(app)
+
+        priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        jwks = {"k2": _pub_jwk(priv, "k2")}
+        jwt_tok = _build_signed_rs256_jwt(
+            priv,
+            {
+                "iss": "https://accounts.google.com",
+                "aud": cfg.google_client_id,
+                "exp": int(time.time()) + 3600,
+                "sub": "real-google-sub-vinicius",
+                "email": "viniciusmayer@gmail.com",
+                "email_verified": True,
+                "name": "Eleonor Vinicius",
+            },
+            kid="k2",
+        )
+        with patch.object(app.state.auth, "_fetch_google_jwks", return_value=jwks):
+            login = client.post("/api/auth/google", json={"credential": jwt_tok})
+            self.assertEqual(login.status_code, 200)
+            self.assertEqual(login.json()["workspace"]["id"], "ws_vinicius_capital")
+
+        ov = client.get("/api/analytics/overview").json()
+        self.assertAlmostEqual(ov["current_net_worth"], 99999.0)
+        yr = client.get("/api/analytics/yearly").json()["items"]
+        self.assertEqual(yr[0]["age"], 41)  # 2025 - 1984
 
 
 if __name__ == "__main__":

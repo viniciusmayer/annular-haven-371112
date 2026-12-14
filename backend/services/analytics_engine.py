@@ -75,7 +75,7 @@ class AnalyticsEngine:
 
     def __init__(self, store: DocumentStore, birth_year: int | None = None) -> None:
         self.store = store
-        self.birth_year = birth_year if birth_year is not None else settings.birth_year
+        self.birth_year = birth_year
 
     def ensure_materialized(self) -> None:
         doc = self.store.get_doc(COL_ANALYTICS, "overview")
@@ -322,7 +322,7 @@ class AnalyticsEngine:
             yr = int(rec["year"])
             cap = float(rec["capital"])
             adj = float(rec.get("adjustment", 0.0) or 0.0)
-            age = yr - self.birth_year
+            age = (yr - self.birth_year) if self.birth_year is not None else None
 
             diff = None
             pct = None
@@ -379,7 +379,7 @@ class AnalyticsEngine:
             proj_cap = float(last["capital"]) * (1.0 + growth_rate)
             next_proj_row = {
                 "year": next_year,
-                "age": next_year - self.birth_year,
+                "age": (next_year - self.birth_year) if self.birth_year is not None else None,
                 "capital": None,
                 "assets": None,
                 "liabilities": None,
@@ -760,10 +760,25 @@ class AnalyticsEngine:
         forecast_6m = slope * (last_x + 6) + intercept
         forecast_12m = slope * (last_x + 12) + intercept
 
-        targets = [500_000, 750_000, 1_000_000, 1_250_000, 1_500_000, 2_000_000]
+        targets = [
+            10_000,
+            25_000,
+            50_000,
+            100_000,
+            250_000,
+            500_000,
+            750_000,
+            1_000_000,
+            1_250_000,
+            1_500_000,
+            2_000_000,
+            3_000_000,
+            5_000_000,
+            10_000_000,
+        ]
         milestones = []
         for t in targets:
-            if t < cur_total * 0.85 and t != 1_000_000:
+            if t < cur_total * 0.85 and not (cur_total >= 500_000 and t == 1_000_000):
                 continue
             progress = min(1.0, max(0.0, cur_total / t))
             est_months = None

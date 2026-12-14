@@ -22,11 +22,25 @@ class LocalDocumentStore(DocumentStore):
 
     backend_name = "local_nosql_firestore_compat"
 
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(self, data_dir: Path, *, workspace_id: str | None = None) -> None:
         self.data_dir = Path(data_dir)
+        self.workspace_id = workspace_id
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._cache: dict[str, dict[str, dict[str, Any]]] = {}
+        self._workspace_stores: dict[str, LocalDocumentStore] = {}
+
+    def for_workspace(self, workspace_id: str) -> "LocalDocumentStore":
+        safe = "".join(c for c in workspace_id if c.isalnum() or c in ("_", "-"))
+        if not safe:
+            raise ValueError("workspace_id inválido")
+        with self._lock:
+            existing = self._workspace_stores.get(safe)
+            if existing is not None:
+                return existing
+            scoped = LocalDocumentStore(self.data_dir / "workspaces" / safe, workspace_id=safe)
+            self._workspace_stores[safe] = scoped
+            return scoped
 
     def _collection_path(self, collection: str) -> Path:
         safe = "".join(c for c in collection if c.isalnum() or c in ("_", "-"))
@@ -99,5 +113,6 @@ class LocalDocumentStore(DocumentStore):
             "backend": self.backend_name,
             "mode": "local",
             "data_dir": str(self.data_dir),
+            "workspace_id": self.workspace_id,
             "firestore_compatible": True,
         }

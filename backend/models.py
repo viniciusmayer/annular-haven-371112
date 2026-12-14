@@ -112,10 +112,19 @@ class DevLoginRequest(BaseModel):
 
 
 class UserInfo(BaseModel):
+    id: str = ""
     email: str
     name: str
     picture: str = ""
     auth_provider: Literal["google", "dev"] = "google"
+    workspace_id: str = ""
+
+
+class WorkspaceUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=100)
+    birth_year: int | None = Field(None, ge=1900, le=2025)
+    clear_birth_year: bool = False
+    currency: str | None = Field(None, min_length=3, max_length=6)
 
 
 class AnalyticsRunRecord(BaseModel):

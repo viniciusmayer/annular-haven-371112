@@ -47,6 +47,10 @@ export const api = {
   loginDev: (email, name) => request('/api/auth/dev-login', { method: 'POST', body: { email, name } }),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
 
+  // Personal Workspace Settings
+  getWorkspace: () => request('/api/workspace'),
+  updateWorkspace: (payload) => request('/api/workspace', { method: 'PATCH', body: payload }),
+
   // Materialized Analytics (read-only from NoSQL analytics collection)
   getAnalyticsBundle: () => request('/api/analytics/bundle'),
   recomputeAnalytics: () => request('/api/analytics/recompute', { method: 'POST' }),

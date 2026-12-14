@@ -20,6 +20,7 @@ const EVENT_LABELS = {
   yearly_record_deleted: 'Lançamento Anual Removido',
   yearly_record_upserted: 'Histórico Anual Atualizado',
   manual_recompute: 'Recálculo Manual',
+  workspace_updated: 'Configurações do Portfólio',
   startup_bootstrap: 'Inicialização do Sistema',
 };
 
@@ -52,7 +53,7 @@ export function renderSystemView(container, ctx) {
         </div>
 
         <div class="dropzone" id="xlsx-dropzone">
-          <p style="margin:0 0 8px; font-weight:600;">Arraste o arquivo <code>EleonorVinicius-Capital.xlsx</code> ou clique para selecionar</p>
+          <p style="margin:0 0 8px; font-weight:600;">Arraste sua planilha <code>.xlsx</code> ou clique para selecionar</p>
           <p class="muted" style="margin:0 0 14px; font-size:12.5px;">A rotina analítica será executada automaticamente logo após a carga.</p>
           <input type="file" id="xlsx-file-input" accept=".xlsx" class="hidden" />
           <button type="button" class="btn btn-secondary btn-sm" id="btn-pick-xlsx">Escolher arquivo .xlsx</button>

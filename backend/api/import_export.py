@@ -6,7 +6,7 @@ import csv
 import io
 import json
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 
 from backend.api.deps import get_analytics, get_portfolio, get_store, require_auth
@@ -27,6 +27,7 @@ router = APIRouter(prefix="/api/data", tags=["import-export"])
 
 @router.post("/import/xlsx")
 async def upload_and_import_xlsx(
+    request: Request,
     file: UploadFile = File(...),
     replace_existing: bool = Query(False),
     user: UserInfo = Depends(require_auth),
@@ -35,7 +36,14 @@ async def upload_and_import_xlsx(
 ):
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Envie um arquivo .xlsx válido.")
-    raw = await file.read()
+    max_mb = int(getattr(request.app.state.settings, "max_upload_mb", 5))
+    max_bytes = max_mb * 1024 * 1024
+    raw = await file.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Arquivo excede o limite máximo de {max_mb} MB.",
+        )
     if len(raw) < 100:
         raise HTTPException(status_code=400, detail="Arquivo .xlsx vazio ou corrompido.")
     try:

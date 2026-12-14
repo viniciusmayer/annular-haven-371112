@@ -38,3 +38,7 @@ class DocumentStore(ABC):
     @abstractmethod
     def info(self) -> dict[str, Any]:
         """Return metadata about the active NoSQL backend."""
+
+    @abstractmethod
+    def for_workspace(self, workspace_id: str) -> "DocumentStore":
+        """Return a tenant-isolated DocumentStore scoped to a specific workspace."""

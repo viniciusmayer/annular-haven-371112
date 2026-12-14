@@ -25,7 +25,7 @@ def _parse_csv(value: str | None, default: list[str]) -> list[str]:
 
 @dataclass(frozen=True)
 class Settings:
-    app_name: str = "Capital — Eleonor & Vinicius"
+    app_name: str = "Capital — Gestão Patrimonial"
     gcp_project: str = field(
         default_factory=lambda: os.getenv("GCP_PROJECT", "annular-haven-371112")
     )
@@ -42,19 +42,38 @@ class Settings:
         default_factory=lambda: os.getenv("FIRESTORE_DATABASE", "(default)")
     )
 
+    # Deployment environment
+    is_cloud_run: bool = field(
+        default_factory=lambda: bool(os.getenv("K_SERVICE", "").strip())
+    )
+    enable_api_docs: bool = field(
+        default_factory=lambda: _parse_bool(
+            os.getenv("ENABLE_API_DOCS"),
+            default=not bool(os.getenv("K_SERVICE", "").strip()),
+        )
+    )
+
     # Authentication (Google Identity Services / OAuth2 ID Tokens)
+    # "open" (any verified Google account gets its own isolated workspace) or "allowlist"
+    access_mode: str = field(
+        default_factory=lambda: os.getenv("ACCESS_MODE", "open").strip().lower()
+    )
     google_client_id: str = field(
         default_factory=lambda: os.getenv("GOOGLE_CLIENT_ID", "").strip()
     )
     allowed_emails: list[str] = field(
         default_factory=lambda: _parse_csv(
             os.getenv("ALLOWED_EMAILS"),
-            default=["viniciusmayer@gmail.com"],
+            default=[],
         )
     )
+    default_dev_email: str = field(
+        default_factory=lambda: os.getenv("DEFAULT_DEV_EMAIL", "viniciusmayer@gmail.com")
+        .strip()
+        .lower()
+    )
     session_secret: str = field(
-        default_factory=lambda: os.getenv("SESSION_SECRET")
-        or _load_or_create_local_secret(BASE_DIR / "data" / ".session_secret")
+        default_factory=lambda: _resolve_session_secret(BASE_DIR / "data" / ".session_secret")
     )
     session_ttl_hours: int = field(
         default_factory=lambda: int(os.getenv("SESSION_TTL_HOURS", "168"))
@@ -63,18 +82,52 @@ class Settings:
     dev_auth_bypass: bool = field(
         default_factory=lambda: _parse_bool(
             os.getenv("DEV_AUTH_BYPASS"),
-            default=not bool(os.getenv("GOOGLE_CLIENT_ID", "").strip()),
+            default=not bool(os.getenv("GOOGLE_CLIENT_ID", "").strip())
+            and not bool(os.getenv("K_SERVICE", "").strip()),
         )
     )
     cookie_secure: bool = field(
-        default_factory=lambda: _parse_bool(os.getenv("COOKIE_SECURE"), default=False)
+        default_factory=lambda: _parse_bool(
+            os.getenv("COOKIE_SECURE"),
+            default=bool(os.getenv("K_SERVICE", "").strip()),
+        )
+    )
+    max_upload_mb: int = field(
+        default_factory=lambda: int(os.getenv("MAX_UPLOAD_MB", "5"))
     )
 
-    # Portfolio metadata
-    birth_year: int = field(
-        default_factory=lambda: int(os.getenv("PORTFOLIO_BIRTH_YEAR", "1984"))
+    # Portfolio defaults (used for legacy CLI seed / fallback only)
+    birth_year: int | None = field(
+        default_factory=lambda: int(os.getenv("PORTFOLIO_BIRTH_YEAR"))
+        if os.getenv("PORTFOLIO_BIRTH_YEAR", "").strip()
+        else None
     )
     currency: str = "BRL"
+
+    def validate_production(self) -> None:
+        """Fail fast on unsafe settings in production (Cloud Run)."""
+        if self.access_mode not in {"open", "allowlist"}:
+            raise RuntimeError("ACCESS_MODE deve ser 'open' ou 'allowlist'.")
+        if self.is_cloud_run:
+            if self.dev_auth_bypass:
+                raise RuntimeError("DEV_AUTH_BYPASS não pode ficar ativo em produção (Cloud Run).")
+            if not self.google_client_id:
+                raise RuntimeError("GOOGLE_CLIENT_ID é obrigatório em produção (Cloud Run).")
+            if not self.cookie_secure:
+                raise RuntimeError("COOKIE_SECURE deve ser true em produção (Cloud Run).")
+            if self.access_mode == "allowlist" and not self.allowed_emails:
+                raise RuntimeError("ALLOWED_EMAILS deve conter ao menos um e-mail autorizado quando ACCESS_MODE=allowlist.")
+            if len(self.session_secret.strip()) < 32:
+                raise RuntimeError("SESSION_SECRET deve ter pelo menos 32 caracteres em produção.")
+
+
+def _resolve_session_secret(secret_path: Path) -> str:
+    env_secret = os.getenv("SESSION_SECRET", "").strip()
+    if env_secret:
+        return env_secret
+    if os.getenv("K_SERVICE", "").strip():
+        return ""
+    return _load_or_create_local_secret(secret_path)
 
 
 def _load_or_create_local_secret(secret_path: Path) -> str:

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from backend.api.deps import get_auth, get_store
+from backend.api.deps import get_auth, get_root_store, get_workspace_service
 from backend.db.base import DocumentStore
 from backend.models import DevLoginRequest, GoogleAuthRequest
 from backend.services.auth_service import AuthService, SESSION_COOKIE_NAME
+from backend.services.workspace_service import WorkspaceService
 
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -29,26 +30,42 @@ def _set_session_cookie(response: Response, token: str, auth: AuthService) -> No
 def auth_config(
     request: Request,
     auth: AuthService = Depends(get_auth),
-    store: DocumentStore = Depends(get_store),
+    store: DocumentStore = Depends(get_root_store),
+    ws_service: WorkspaceService = Depends(get_workspace_service),
 ):
     user = auth.get_current_user(request)
+    workspace = ws_service.get_active_workspace(user) if user else None
+    dev_email = ""
+    if auth.cfg.dev_auth_bypass:
+        dev_email = (
+            auth.cfg.allowed_emails[0]
+            if auth.cfg.allowed_emails
+            else auth.cfg.default_dev_email
+        )
     return {
+        "app_name": auth.cfg.app_name,
         "google_client_id": auth.cfg.google_client_id,
         "google_enabled": bool(auth.cfg.google_client_id),
         "dev_auth_bypass": auth.cfg.dev_auth_bypass,
-        "allowed_emails_count": len(auth.cfg.allowed_emails),
-        "default_dev_email": auth.cfg.allowed_emails[0] if auth.cfg.allowed_emails else "",
+        "access_mode": auth.cfg.access_mode,
+        "default_dev_email": dev_email,
         "authenticated": user is not None,
         "user": user.model_dump() if user else None,
+        "workspace": workspace,
         "database": store.info(),
         "gcp_project": auth.cfg.gcp_project,
     }
 
 
 @router.get("/me")
-def me(request: Request, auth: AuthService = Depends(get_auth)):
+def me(
+    request: Request,
+    auth: AuthService = Depends(get_auth),
+    ws_service: WorkspaceService = Depends(get_workspace_service),
+):
     user = auth.require_user(request)
-    return {"user": user.model_dump()}
+    workspace = ws_service.get_active_workspace(user)
+    return {"user": user.model_dump(), "workspace": workspace}
 
 
 @router.post("/google")
@@ -56,11 +73,14 @@ def login_with_google(
     payload: GoogleAuthRequest,
     response: Response,
     auth: AuthService = Depends(get_auth),
+    ws_service: WorkspaceService = Depends(get_workspace_service),
 ):
     user = auth.verify_google_id_token(payload.credential)
+    _, workspace = ws_service.ensure_user_and_workspace(user)
+    user = user.model_copy(update={"workspace_id": workspace["id"]})
     token = auth.create_session_token(user)
     _set_session_cookie(response, token, auth)
-    return {"ok": True, "user": user.model_dump()}
+    return {"ok": True, "user": user.model_dump(), "workspace": workspace}
 
 
 @router.post("/dev-login")
@@ -68,11 +88,14 @@ def dev_login(
     payload: DevLoginRequest,
     response: Response,
     auth: AuthService = Depends(get_auth),
+    ws_service: WorkspaceService = Depends(get_workspace_service),
 ):
     user = auth.create_dev_user(email=payload.email, name=payload.name)
+    _, workspace = ws_service.ensure_user_and_workspace(user)
+    user = user.model_copy(update={"workspace_id": workspace["id"]})
     token = auth.create_session_token(user)
     _set_session_cookie(response, token, auth)
-    return {"ok": True, "user": user.model_dump()}
+    return {"ok": True, "user": user.model_dump(), "workspace": workspace}
 
 
 @router.post("/logout")

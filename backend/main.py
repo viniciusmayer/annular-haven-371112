@@ -5,17 +5,16 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.api import accounts, analytics, auth, import_export, snapshots, yearly
+from backend.api import accounts, analytics, auth, import_export, snapshots, workspace, yearly
 from backend.config import BASE_DIR, Settings, settings
 from backend.db import create_document_store
 from backend.db.base import DocumentStore
-from backend.services.analytics_engine import AnalyticsEngine
 from backend.services.auth_service import AuthService
-from backend.services.portfolio_service import PortfolioService
+from backend.services.workspace_service import WorkspaceService
 
 
 FRONTEND_DIR = BASE_DIR / "frontend"
@@ -26,32 +25,48 @@ def create_app(
     store: DocumentStore | None = None,
 ) -> FastAPI:
     active_cfg = cfg or settings
+    active_cfg.validate_production()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        app.state.analytics.ensure_materialized()
         yield
 
     app = FastAPI(
         title=active_cfg.app_name,
-        version="1.0.0",
-        description="Aplicação web de gestão patrimonial mensal e anual com NoSQL (Firestore) e rotinas analíticas pós-gravação.",
+        version="2.0.0",
+        description="Aplicação web multiusuário de gestão patrimonial mensal e anual com NoSQL (Firestore) e rotinas analíticas pós-gravação.",
         lifespan=lifespan,
+        docs_url="/docs" if active_cfg.enable_api_docs else None,
+        redoc_url="/redoc" if active_cfg.enable_api_docs else None,
+        openapi_url="/openapi.json" if active_cfg.enable_api_docs else None,
     )
 
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if active_cfg.cookie_secure:
+            response.headers.setdefault(
+                "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+            )
+        return response
+
     doc_store = store or create_document_store(active_cfg)
-    analytics_engine = AnalyticsEngine(doc_store, birth_year=active_cfg.birth_year)
-    portfolio_service = PortfolioService(doc_store, analytics_engine)
+    workspace_service = WorkspaceService(doc_store)
     auth_service = AuthService(active_cfg)
 
     app.state.settings = active_cfg
     app.state.store = doc_store
-    app.state.analytics = analytics_engine
-    app.state.portfolio = portfolio_service
+    app.state.workspaces = workspace_service
     app.state.auth = auth_service
 
     # API Routers
     app.include_router(auth.router)
+    app.include_router(workspace.router)
     app.include_router(accounts.router)
     app.include_router(snapshots.router)
     app.include_router(yearly.router)

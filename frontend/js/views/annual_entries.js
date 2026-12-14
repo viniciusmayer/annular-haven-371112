@@ -137,7 +137,7 @@ export function renderAnnualEntriesView(container, ctx) {
       if (signFilter === 'POS' && !(r.diff !== null && r.diff > 0)) return false;
       if (signFilter === 'NEG' && !(r.diff !== null && r.diff < 0)) return false;
       if (q) {
-        const hay = `${r.year} ${r.age} ${r.notes || ''} ${r.source || ''}`.toLowerCase();
+        const hay = `${r.year} ${r.age ?? ''} ${r.notes || ''} ${r.source || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -208,7 +208,7 @@ export function renderAnnualEntriesView(container, ctx) {
                         return `
                           <tr>
                             <td><strong>${r.year}</strong></td>
-                            <td class="tabular muted">${r.age}</td>
+                            <td class="tabular muted">${r.age ?? '—'}</td>
                             <td class="num"><strong>${formatBRL(r.capital)}</strong></td>
                             <td class="num muted">${r.assets !== null && r.assets !== undefined ? formatBRL(r.assets, { compact: true }) : '—'}</td>
                             <td class="num ${r.liabilities < 0 ? 'negative' : 'muted'}">${r.liabilities !== null && r.liabilities !== undefined ? formatBRL(r.liabilities, { compact: true }) : '—'}</td>
