@@ -53,6 +53,10 @@ def create_app(
             response.headers.setdefault(
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
             )
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "private, no-store"
+        elif request.url.path == "/":
+            response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
     doc_store = store or create_document_store(active_cfg)

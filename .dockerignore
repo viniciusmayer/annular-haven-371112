@@ -11,5 +11,8 @@ data/
 *.xlsx
 tests/
 docker-compose.yml
+firebase.json
+.firebaserc
+firebase_public/
 README.md
 .DS_Store
