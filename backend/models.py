@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
+import math
+import re
 from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
-import re
+
+
+MAX_SNAPSHOT_ENTRIES = 300
+
+
+def _ensure_finite(v: float | None) -> float | None:
+    if v is not None and not math.isfinite(v):
+        raise ValueError("Valor numérico inválido (NaN ou infinito não é permitido).")
+    return v
 
 
 ACCOUNT_CATEGORIES = (
@@ -28,9 +38,9 @@ class AccountCreate(BaseModel):
     is_liability: bool = False
     is_real_estate: bool = False
     is_liquid: bool = False
-    currency: str = "BRL"
-    notes: str = ""
-    display_order: int = 100
+    currency: str = Field("BRL", max_length=6)
+    notes: str = Field("", max_length=1000)
+    display_order: int = Field(100, ge=0, le=10000)
 
 
 class AccountUpdate(BaseModel):
@@ -41,8 +51,8 @@ class AccountUpdate(BaseModel):
     is_liability: bool | None = None
     is_real_estate: bool | None = None
     is_liquid: bool | None = None
-    notes: str | None = None
-    display_order: int | None = None
+    notes: str | None = Field(None, max_length=1000)
+    display_order: int | None = Field(None, ge=0, le=10000)
 
 
 class AccountDoc(BaseModel):
@@ -63,20 +73,26 @@ class AccountDoc(BaseModel):
 
 
 class BalanceEntry(BaseModel):
-    account_id: str
+    account_id: str = Field(..., min_length=1, max_length=120)
     value: float
-    note: str = ""
+    note: str = Field("", max_length=500)
+
+    @field_validator("value")
+    @classmethod
+    def validate_value(cls, v: float) -> float:
+        _ensure_finite(v)
+        return v
 
 
 class MonthlySnapshotUpsert(BaseModel):
     month: str = Field(..., description="YYYY-MM format")
-    reference_date: str | None = None
+    reference_date: str | None = Field(None, max_length=20)
     entries: dict[str, float] = Field(
         default_factory=dict,
         description="Map of account_id -> balance value in BRL",
     )
-    notes: str = ""
-    source: str = "manual"
+    notes: str = Field("", max_length=1000)
+    source: str = Field("manual", max_length=60)
 
     @field_validator("month")
     @classmethod
@@ -85,12 +101,28 @@ class MonthlySnapshotUpsert(BaseModel):
             raise ValueError("Mês deve estar no formato YYYY-MM (ex: 2026-12)")
         return v
 
+    @field_validator("entries")
+    @classmethod
+    def validate_entries(cls, v: dict[str, float]) -> dict[str, float]:
+        if len(v) > MAX_SNAPSHOT_ENTRIES:
+            raise ValueError(f"Um mês pode conter no máximo {MAX_SNAPSHOT_ENTRIES} contas.")
+        for k, val in v.items():
+            if not k or len(k) > 120:
+                raise ValueError("Identificador de conta inválido em entries.")
+            _ensure_finite(val)
+        return v
+
 
 class SingleBalancePatch(BaseModel):
-    account_id: str
+    account_id: str = Field(..., min_length=1, max_length=120)
     value: float | None = Field(
         None, description="New balance value; pass null to remove entry from this month"
     )
+
+    @field_validator("value")
+    @classmethod
+    def validate_value(cls, v: float | None) -> float | None:
+        return _ensure_finite(v)
 
 
 class YearlyRecordUpsert(BaseModel):
@@ -99,7 +131,12 @@ class YearlyRecordUpsert(BaseModel):
     assets: float | None = None
     liabilities: float | None = None
     adjustment: float = 0.0
-    notes: str = ""
+    notes: str = Field("", max_length=1000)
+
+    @field_validator("capital", "assets", "liabilities", "adjustment")
+    @classmethod
+    def validate_numbers(cls, v: float | None) -> float | None:
+        return _ensure_finite(v)
 
 
 class GoogleAuthRequest(BaseModel):

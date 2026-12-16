@@ -86,17 +86,71 @@ export function escapeHtml(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function evalArithmeticTokens(expr) {
+  const tokens = expr.match(/\d+(?:\.\d+)?|\.\d+|[+\-*/()]/g);
+  if (!tokens || tokens.join('') !== expr) return Number.NaN;
+  let pos = 0;
+
+  function parseExpr(depth) {
+    if (depth > 20) return Number.NaN;
+    let val = parseTerm(depth + 1);
+    while (pos < tokens.length && (tokens[pos] === '+' || tokens[pos] === '-')) {
+      const op = tokens[pos++];
+      const rhs = parseTerm(depth + 1);
+      val = op === '+' ? val + rhs : val - rhs;
+    }
+    return val;
+  }
+
+  function parseTerm(depth) {
+    if (depth > 20) return Number.NaN;
+    let val = parseFactor(depth + 1);
+    while (pos < tokens.length && (tokens[pos] === '*' || tokens[pos] === '/')) {
+      const op = tokens[pos++];
+      const rhs = parseFactor(depth + 1);
+      val = op === '*' ? val * rhs : val / rhs;
+    }
+    return val;
+  }
+
+  function parseFactor(depth) {
+    if (depth > 20 || pos >= tokens.length) return Number.NaN;
+    const tok = tokens[pos];
+    if (tok === '+' || tok === '-') {
+      pos++;
+      const inner = parseFactor(depth + 1);
+      return tok === '-' ? -inner : inner;
+    }
+    if (tok === '(') {
+      pos++;
+      const inner = parseExpr(depth + 1);
+      if (tokens[pos] !== ')') return Number.NaN;
+      pos++;
+      return inner;
+    }
+    pos++;
+    const num = Number(tok);
+    return Number.isFinite(num) ? num : Number.NaN;
+  }
+
+  const result = parseExpr(0);
+  if (pos !== tokens.length || !Number.isFinite(result)) return Number.NaN;
+  return result;
 }
 
 /**
  * Parse a Brazilian or US number OR a simple arithmetic expression like
- * "=1500+320.50" or "5880,89-4062,55" (matching the user's spreadsheet habit).
+ * "=1500+320.50" or "5880,89-4062,55" (matching the user's spreadsheet habit)
+ * without eval() or Function() so strict CSP works without 'unsafe-eval'.
  */
 export function parseMoneyExpression(raw) {
   if (raw === null || raw === undefined) return null;
   let s = String(raw).trim();
-  if (!s) return null;
+  if (!s || s.length > 120) return s ? Number.NaN : null;
   if (s.startsWith('=')) s = s.slice(1).trim();
   s = s.replace(/R\$/gi, '').replace(/\s+/g, '');
 
@@ -112,14 +166,9 @@ export function parseMoneyExpression(raw) {
   if (!/^[0-9.+\-*/()]+$/.test(s)) {
     return Number.NaN;
   }
-  try {
-    // Safe evaluation using Function on strictly validated numeric expression
-    const result = Function(`"use strict"; return (${s});`)();
-    if (typeof result !== 'number' || !Number.isFinite(result)) return Number.NaN;
-    return Math.round(result * 100) / 100;
-  } catch {
-    return Number.NaN;
-  }
+  const result = evalArithmeticTokens(s);
+  if (typeof result !== 'number' || !Number.isFinite(result)) return Number.NaN;
+  return Math.round(result * 100) / 100;
 }
 
 export const CATEGORY_COLORS = {

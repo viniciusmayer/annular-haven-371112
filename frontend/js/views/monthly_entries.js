@@ -579,7 +579,7 @@ export async function renderMonthlyEntriesView(container, ctx) {
             input.classList.toggle('changed', prev !== undefined && Math.abs(parsed - Number(prev)) > 0.009);
           }
 
-          const diffSlot = rowsEl.querySelector(`[data-diff-for="${acctId}"]`);
+          const diffSlot = rowsEl.querySelector(`[data-diff-for="${CSS.escape(acctId)}"]`);
           const val = currentEntries[acctId];
           const prev = prevEntries[acctId];
           if (diffSlot) {

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import json
 import tempfile
 import time
 import unittest
+import zipfile
 from http.cookies import SimpleCookie
 from pathlib import Path
 from unittest.mock import patch
@@ -20,7 +22,7 @@ from backend.config import Settings
 from backend.db.local_store import LocalDocumentStore
 from backend.main import create_app
 from backend.services.analytics_engine import AnalyticsEngine
-from backend.services.spreadsheet_importer import import_xlsx_file
+from backend.services.spreadsheet_importer import import_xlsx_bytes, import_xlsx_file
 from scripts.migrate_to_multiuser import migrate_legacy_root_to_workspace
 
 
@@ -48,15 +50,36 @@ class _AsgiClient:
         self.app = app
         self.cookies: dict[str, str] = {}
 
-    def request(self, method: str, url: str, json_body=None) -> _SimpleResponse:
-        return asyncio.run(self._async_request(method, url, json_body))
+    def request(
+        self,
+        method: str,
+        url: str,
+        json_body=None,
+        extra_headers: dict[str, str] | None = None,
+        send_csrf_header: bool = True,
+    ) -> _SimpleResponse:
+        return asyncio.run(
+            self._async_request(method, url, json_body, extra_headers, send_csrf_header)
+        )
 
-    async def _async_request(self, method: str, url: str, json_body=None) -> _SimpleResponse:
+    async def _async_request(
+        self,
+        method: str,
+        url: str,
+        json_body=None,
+        extra_headers: dict[str, str] | None = None,
+        send_csrf_header: bool = True,
+    ) -> _SimpleResponse:
         parsed = urlsplit(url)
         body = b""
         headers: list[tuple[bytes, bytes]] = [(b"host", b"testserver")]
+        if send_csrf_header:
+            headers.append((b"x-requested-with", b"fetch"))
+        if extra_headers:
+            for hk, hv in extra_headers.items():
+                headers.append((hk.lower().encode("ascii"), hv.encode("ascii")))
         if json_body is not None:
-            body = json.dumps(json_body).encode("utf-8")
+            body = json.dumps(json_body, allow_nan=True).encode("utf-8")
             headers.append((b"content-type", b"application/json"))
             headers.append((b"content-length", str(len(body)).encode("ascii")))
         if self.cookies:
@@ -431,12 +454,17 @@ class CapitalAppTestCase(unittest.TestCase):
         prod_hdrs = {k.decode("latin1").lower(): v.decode("latin1") for k, v in prod_health.raw_headers}
         self.assertIn("strict-transport-security", prod_hdrs)
         self.assertEqual(prod_hdrs.get("cache-control"), "private, no-store")
+        self.assertIn("content-security-policy", prod_hdrs)
+        self.assertNotIn("unsafe-eval", prod_hdrs["content-security-policy"])
+        self.assertEqual(prod_health.json(), {"status": "ok"})
         self.assertEqual(prod_client.get("/openapi.json").status_code, 200)  # SPA fallback serves index.html, not OpenAPI JSON
         self.assertNotIn("openapi", prod_client.get("/openapi.json").text[:60].lower())
         self.assertEqual(prod_client.post("/api/auth/dev-login", json={}).status_code, 403)
         auth_cfg = prod_client.get("/api/auth/config").json()
         self.assertEqual(auth_cfg["default_dev_email"], "")
         self.assertEqual(auth_cfg["access_mode"], "open")
+        self.assertIsNone(auth_cfg["database"])
+        self.assertIsNone(auth_cfg["gcp_project"])
 
         # Public legal pages and favicon work without auth
         privacy = prod_client.get("/privacy")
@@ -618,6 +646,97 @@ class CapitalAppTestCase(unittest.TestCase):
         self.assertAlmostEqual(ov["current_net_worth"], 99999.0)
         yr = client.get("/api/analytics/yearly").json()["items"]
         self.assertEqual(yr[0]["age"], 41)  # 2025 - 1984
+
+    def test_security_controls_csrf_csv_zipbomb_jwt_and_ratelimit(self) -> None:
+        self._login_dev()
+
+        # 1. CSRF checks: missing X-Requested-With on cookie-authenticated POST -> 403
+        no_xrw = self.client.request(
+            "POST",
+            "/api/accounts",
+            json_body={"institution": "TestBank", "category": "Outros"},
+            send_csrf_header=False,
+        )
+        self.assertEqual(no_xrw.status_code, 403)
+
+        # Cross-site Sec-Fetch-Site -> 403
+        cross_site = self.client.request(
+            "POST",
+            "/api/accounts",
+            json_body={"institution": "TestBank", "category": "Outros"},
+            extra_headers={"Sec-Fetch-Site": "cross-site"},
+        )
+        self.assertEqual(cross_site.status_code, 403)
+
+        # Mismatched Origin -> 403
+        bad_origin = self.client.request(
+            "POST",
+            "/api/accounts",
+            json_body={"institution": "TestBank", "category": "Outros"},
+            extra_headers={"Origin": "https://evil.example.com"},
+        )
+        self.assertEqual(bad_origin.status_code, 403)
+
+        # Matching Firebase Hosting X-Forwarded-Host -> 201
+        ok_proxy = self.client.request(
+            "POST",
+            "/api/accounts",
+            json_body={"institution": "=CMD|' /C calc'!A0", "account_type": "+1+1", "category": "Outros"},
+            extra_headers={
+                "Origin": "https://capital.eleonorvinicius.com",
+                "X-Forwarded-Host": "capital.eleonorvinicius.com",
+            },
+        )
+        self.assertEqual(ok_proxy.status_code, 201)
+
+        # 2. CSV Formula Injection neutralization
+        csv_text = self.client.get("/api/data/export/csv").text
+        self.assertIn("'=CMD|' /C calc'!A0", csv_text)
+        self.assertIn("'+1+1", csv_text)
+
+        # 3. Finite float validation rejects NaN/Infinity
+        bad_nan = self.client.put(
+            "/api/yearly/2025",
+            json={"year": 2025, "capital": float("nan")},
+        )
+        self.assertEqual(bad_nan.status_code, 422)
+
+        # 4. Session JWT header alg verification rejects alg=none
+        tampered_tok = (
+            _b64url(b'{"alg":"none","typ":"JWT"}')
+            + "."
+            + _b64url(b'{"sub":"viniciusmayer@gmail.com","exp":9999999999}')
+            + "."
+            + _b64url(b"fake")
+        )
+        self.assertIsNone(self.app.state.auth.verify_session_token(tampered_tok))
+
+        # 5. XLSX parser rejects XML DOCTYPE and Zip Bomb decompression
+        doctype_buf = io.BytesIO()
+        with zipfile.ZipFile(doctype_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("xl/workbook.xml", '<!DOCTYPE foo [<!ENTITY x "y">]><workbook/>')
+            zf.writestr("xl/_rels/workbook.xml.rels", "<Relationships/>")
+        with self.assertRaises(ValueError):
+            import_xlsx_bytes(doctype_buf.getvalue(), self.store, AnalyticsEngine(self.store))
+
+        bomb_buf = io.BytesIO()
+        with zipfile.ZipFile(bomb_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("xl/workbook.xml", "A" * (11 * 1024 * 1024))
+            zf.writestr("xl/_rels/workbook.xml.rels", "<Relationships/>")
+        with self.assertRaises(ValueError):
+            import_xlsx_bytes(bomb_buf.getvalue(), self.store, AnalyticsEngine(self.store))
+
+        # 6. Rate limiting on /api/analytics/recompute (> 10/min -> 429)
+        for _ in range(10):
+            r = self.client.post("/api/analytics/recompute")
+            self.assertEqual(r.status_code, 200)
+        r_limited = self.client.post("/api/analytics/recompute")
+        self.assertEqual(r_limited.status_code, 429)
+
+        # 7. O(1) workspace_owners index populated on login
+        owners_docs = self.store.list_docs("workspace_owners")
+        self.assertEqual(len(owners_docs), 1)
+        self.assertEqual(owners_docs[0]["email"], "viniciusmayer@gmail.com")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -13,6 +14,11 @@ from backend.services.analytics_engine import AnalyticsEngine
 
 COL_USERS = "users"
 COL_WORKSPACES = "workspaces"
+COL_WORKSPACE_OWNERS = "workspace_owners"
+
+
+def _email_index_id(email: str) -> str:
+    return hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()[:24]
 
 
 def _utc_now_iso() -> str:
@@ -33,10 +39,32 @@ class WorkspaceService:
     def __init__(self, root_store: DocumentStore) -> None:
         self.root_store = root_store
 
+    def _set_owner_index(self, email: str, workspace_id: str) -> None:
+        normalized = email.strip().lower()
+        if not normalized or not workspace_id:
+            return
+        self.root_store.set_doc(
+            COL_WORKSPACE_OWNERS,
+            _email_index_id(normalized),
+            {
+                "email": normalized,
+                "workspace_id": workspace_id,
+                "updated_at": _utc_now_iso(),
+            },
+        )
+
     def _find_workspace_by_owner_email(self, email: str) -> dict[str, Any] | None:
         normalized = email.strip().lower()
+        idx_doc = self.root_store.get_doc(COL_WORKSPACE_OWNERS, _email_index_id(normalized))
+        if idx_doc and idx_doc.get("workspace_id"):
+            ws = self.root_store.get_doc(COL_WORKSPACES, str(idx_doc["workspace_id"]))
+            if ws and str(ws.get("owner_email", "")).strip().lower() == normalized:
+                return ws
+
+        # One-time legacy fallback (backfills O(1) index when found)
         for ws in self.root_store.list_docs(COL_WORKSPACES):
             if str(ws.get("owner_email", "")).strip().lower() == normalized:
+                self._set_owner_index(normalized, ws["id"])
                 return ws
         return None
 
@@ -88,9 +116,12 @@ class WorkspaceService:
                 "updated_at": now,
             }
             self.root_store.set_doc(COL_WORKSPACES, ws_id, ws_doc)
+            self._set_owner_index(email, ws_id)
             # Bootstrap empty materialized analytics for instant first load
             scoped = self.root_store.for_workspace(ws_id)
             AnalyticsEngine(scoped, birth_year=None).ensure_materialized()
+        else:
+            self._set_owner_index(email, ws_doc["id"])
 
         new_user_doc = {
             "id": user.id,

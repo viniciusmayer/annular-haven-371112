@@ -12,6 +12,8 @@ import unicodedata
 from datetime import datetime, timezone
 from typing import Any
 
+from fastapi import HTTPException
+
 from backend.db.base import DocumentStore
 from backend.models import (
     AccountCreate,
@@ -46,6 +48,9 @@ def build_account_label(institution: str, account_type: str = "") -> str:
     return f"{inst} — {atype}" if atype else inst
 
 
+MAX_ACCOUNTS_PER_WORKSPACE = 300
+
+
 class PortfolioService:
     """Manages accounts, monthly balance snapshots, and yearly history."""
 
@@ -68,6 +73,11 @@ class PortfolioService:
     def create_account(
         self, payload: AccountCreate, actor: str = "user"
     ) -> tuple[dict[str, Any], dict[str, Any]]:
+        if len(self.store.list_docs(COL_ACCOUNTS)) >= MAX_ACCOUNTS_PER_WORKSPACE:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Limite máximo de {MAX_ACCOUNTS_PER_WORKSPACE} contas por portfólio atingido.",
+            )
         base_id = slugify_account_id(payload.institution, payload.account_type)
         account_id = base_id
         suffix = 2

@@ -14,6 +14,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import time
 import urllib.request
 from typing import Any
@@ -24,6 +25,9 @@ from fastapi import HTTPException, Request, status
 
 from backend.config import Settings, settings
 from backend.models import UserInfo
+
+
+logger = logging.getLogger(__name__)
 
 
 # Firebase Hosting only forwards cookies named `__session` to Cloud Run backends.
@@ -140,9 +144,10 @@ class AuthService:
         except HTTPException:
             raise
         except Exception as exc:
+            logger.warning("Google ID token cryptographic verification failed: %s", exc)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"Falha na verificação criptográfica do token Google: {exc}",
+                detail="Falha na verificação do token Google. Tente entrar novamente.",
             ) from exc
 
         now = time.time()
@@ -240,6 +245,9 @@ class AuthService:
         if len(parts) != 3:
             return None
         try:
+            header = json.loads(_b64url_decode(parts[0]).decode("utf-8"))
+            if header.get("alg") != "HS256":
+                return None
             signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
             expected_sig = hmac.new(
                 self.cfg.session_secret.encode("utf-8"), signing_input, hashlib.sha256
@@ -248,7 +256,10 @@ class AuthService:
             if not hmac.compare_digest(expected_sig, actual_sig):
                 return None
             payload = json.loads(_b64url_decode(parts[1]).decode("utf-8"))
-            if float(payload.get("exp", 0)) < time.time():
+            now = time.time()
+            if float(payload.get("exp", 0)) < now:
+                return None
+            if float(payload.get("iat", 0)) > now + 300:
                 return None
             email = str(payload.get("sub", "")).strip().lower()
             if not email or not self.is_email_allowed(email):

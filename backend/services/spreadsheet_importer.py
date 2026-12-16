@@ -35,6 +35,43 @@ from backend.services.portfolio_service import build_account_label, slugify_acco
 
 XML_NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 
+# Security limits against Zip Bombs / XML DoS / Firestore write amplification
+MAX_ZIP_ENTRIES = 50
+MAX_XML_MEMBER_BYTES = 10 * 1024 * 1024  # 10 MB uncompressed per XML member
+MAX_TOTAL_UNCOMPRESSED_BYTES = 20 * 1024 * 1024  # 20 MB total uncompressed
+MAX_IMPORT_ACCOUNTS = 300
+MAX_IMPORT_MONTHS = 600
+MAX_IMPORT_YEARLY = 150
+
+
+def _read_zip_member_limited(
+    zf: zipfile.ZipFile,
+    name: str,
+    remaining_budget: int,
+) -> bytes:
+    """Safely read a single ZIP entry enforcing strict per-file and total byte caps."""
+    max_allowed = min(MAX_XML_MEMBER_BYTES, remaining_budget)
+    if max_allowed <= 0:
+        raise ValueError("Arquivo .xlsx excede o limite máximo de tamanho descomprimido.")
+    chunks: list[bytes] = []
+    total = 0
+    with zf.open(name, "r") as stream:
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_allowed:
+                raise ValueError(
+                    "Arquivo .xlsx excede o limite de segurança de descompressão."
+                )
+            chunks.append(chunk)
+    raw = b"".join(chunks)
+    head_upper = raw[:4096].upper()
+    if b"<!DOCTYPE" in head_upper or b"<!ENTITY" in head_upper:
+        raise ValueError("Arquivo .xlsx contém declarações XML não permitidas.")
+    return raw
+
 
 def _utc_now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
@@ -216,9 +253,21 @@ def _canonicalize_account(
 def _read_xlsx_sheets(file_bytes: bytes) -> dict[str, dict[int, dict[str, str]]]:
     """Parse an .xlsx archive into {sheet_name: {row_num: {col_letter: value_str}}}."""
     with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_ZIP_ENTRIES:
+            raise ValueError("Arquivo .xlsx contém entradas ZIP em excesso.")
+        names = {info.filename for info in infos}
+        remaining = MAX_TOTAL_UNCOMPRESSED_BYTES
+
+        def read_xml(member_name: str) -> ET.Element:
+            nonlocal remaining
+            raw = _read_zip_member_limited(zf, member_name, remaining)
+            remaining -= len(raw)
+            return ET.fromstring(raw)
+
         shared_strings: list[str] = []
-        if "xl/sharedStrings.xml" in zf.namelist():
-            ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+        if "xl/sharedStrings.xml" in names:
+            ss_root = read_xml("xl/sharedStrings.xml")
             for si in ss_root.findall("m:si", XML_NS):
                 text = "".join(
                     t.text or ""
@@ -226,21 +275,26 @@ def _read_xlsx_sheets(file_bytes: bytes) -> dict[str, dict[int, dict[str, str]]]
                 )
                 shared_strings.append(text)
 
-        wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
-        rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
-        rel_map = {el.attrib["Id"]: el.attrib["Target"] for el in rels_root}
+        if "xl/workbook.xml" not in names or "xl/_rels/workbook.xml.rels" not in names:
+            raise ValueError("Estrutura interna do arquivo .xlsx inválida.")
+
+        wb_root = read_xml("xl/workbook.xml")
+        rels_root = read_xml("xl/_rels/workbook.xml.rels")
+        rel_map = {el.attrib["Id"]: el.attrib["Target"] for el in rels_root if "Id" in el.attrib and "Target" in el.attrib}
 
         sheets: dict[str, dict[int, dict[str, str]]] = {}
         for sh in wb_root.findall(".//m:sheet", XML_NS):
             name = sh.attrib["name"]
             rid = sh.attrib["{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"]
-            target = rel_map[rid]
+            target = rel_map.get(rid, "")
+            if not target:
+                continue
             if not target.startswith("xl/"):
                 target = "xl/" + target.lstrip("/")
-            if target not in zf.namelist():
+            if target not in names:
                 continue
 
-            ws_root = ET.fromstring(zf.read(target))
+            ws_root = read_xml(target)
             rows: dict[int, dict[str, str]] = {}
             for row_el in ws_root.findall(".//m:sheetData/m:row", XML_NS):
                 rnum = int(row_el.attrib["r"])
@@ -499,6 +553,14 @@ def import_xlsx_bytes(
             "source": "xlsx:capital-yearly",
             "updated_at": now,
         }
+
+    # Enforce business caps before writing to NoSQL
+    if len(accounts) > MAX_IMPORT_ACCOUNTS:
+        raise ValueError(f"Planilha excede o limite de {MAX_IMPORT_ACCOUNTS} contas.")
+    if len(snapshots) > MAX_IMPORT_MONTHS:
+        raise ValueError(f"Planilha excede o limite de {MAX_IMPORT_MONTHS} meses.")
+    if len(yearly_records) > MAX_IMPORT_YEARLY:
+        raise ValueError(f"Planilha excede o limite de {MAX_IMPORT_YEARLY} registros anuais.")
 
     # Persist to NoSQL DocumentStore
     if replace_existing:

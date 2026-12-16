@@ -12,7 +12,7 @@ export class ApiError extends Error {
 
 async function request(path, options = {}) {
   const { body, headers = {}, isFormData = false, ...rest } = options;
-  const fetchHeaders = { ...headers };
+  const fetchHeaders = { 'X-Requested-With': 'fetch', ...headers };
   let fetchBody = body;
 
   if (body !== undefined && !isFormData) {

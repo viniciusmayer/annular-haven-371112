@@ -46,6 +46,7 @@ def auth_config(
             if auth.cfg.allowed_emails
             else auth.cfg.default_dev_email
         )
+    expose_infra = (user is not None) or (not auth.cfg.is_cloud_run)
     return {
         "app_name": auth.cfg.app_name,
         "google_client_id": auth.cfg.google_client_id,
@@ -56,8 +57,8 @@ def auth_config(
         "authenticated": user is not None,
         "user": user.model_dump() if user else None,
         "workspace": workspace,
-        "database": store.info(),
-        "gcp_project": auth.cfg.gcp_project,
+        "database": store.info() if expose_infra else None,
+        "gcp_project": auth.cfg.gcp_project if expose_infra else None,
     }
 
 
