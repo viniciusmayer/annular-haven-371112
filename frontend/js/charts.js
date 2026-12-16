@@ -7,7 +7,7 @@
  * - Inline Sparklines
  */
 
-import { formatBRL, formatMonth, formatPct, formatShortBRL, colorForGroup } from './format.js';
+import { escapeHtml, formatBRL, formatMonth, formatPct, formatShortBRL, colorForGroup } from './format.js';
 
 export function renderEvolutionChart(container, series, options = {}) {
   const {
@@ -236,7 +236,7 @@ export function renderDonutChart(container, groups, centerLabel, centerValue) {
       const seg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}"
         stroke-width="${strokeW}" stroke-dasharray="${dash.toFixed(2)} ${(circ - dash).toFixed(2)}"
         stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})">
-        <title>${g.name}: ${formatBRL(g.value)} (${formatPct(frac, { signed: false, decimals: 1 })})</title>
+        <title>${escapeHtml(g.name)}: ${formatBRL(g.value)} (${formatPct(frac, { signed: false, decimals: 1 })})</title>
       </circle>`;
       offset += dash;
       return seg;
@@ -247,7 +247,7 @@ export function renderDonutChart(container, groups, centerLabel, centerValue) {
     <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="Distribuição do patrimônio">
       <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#efede6" stroke-width="${strokeW}" />
       ${segments}
-      <text x="${cx}" y="${cy - 6}" text-anchor="middle" fill="#78827c" font-size="10.5" font-weight="600">${centerLabel}</text>
+      <text x="${cx}" y="${cy - 6}" text-anchor="middle" fill="#78827c" font-size="10.5" font-weight="600">${escapeHtml(centerLabel)}</text>
       <text x="${cx}" y="${cy + 14}" text-anchor="middle" fill="#141916" font-size="14" font-weight="700" class="tabular">${formatShortBRL(centerValue)}</text>
     </svg>
   `;
@@ -295,7 +295,7 @@ export function renderYearlyChart(container, yearlyItems) {
         <g>
           <rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, barH).toFixed(1)}"
                 rx="4" fill="${fill}" fill-opacity="${fillOp}" ${stroke}>
-            <title>${item.year} (idade ${item.age}): ${item.is_projection ? 'Projeção ' : ''}${formatBRL(cap)}</title>
+            <title>${escapeHtml(item.year)}${item.age !== null && item.age !== undefined ? ` (idade ${escapeHtml(item.age)})` : ''}: ${item.is_projection ? 'Projeção ' : ''}${formatBRL(cap)}</title>
           </rect>
           <text x="${cx.toFixed(1)}" y="${height - 10}" text-anchor="middle" fill="#78827c" font-size="11">${String(item.year).slice(2)}</text>
         </g>

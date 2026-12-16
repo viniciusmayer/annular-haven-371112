@@ -95,6 +95,9 @@ class Settings:
     max_upload_mb: int = field(
         default_factory=lambda: int(os.getenv("MAX_UPLOAD_MB", "5"))
     )
+    rate_limit_enabled: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("RATE_LIMIT_ENABLED"), default=True)
+    )
 
     # Portfolio defaults (used for legacy CLI seed / fallback only)
     birth_year: int | None = field(

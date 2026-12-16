@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
@@ -23,6 +24,17 @@ from backend.services.spreadsheet_importer import import_xlsx_bytes
 
 
 router = APIRouter(prefix="/api/data", tags=["import-export"])
+logger = logging.getLogger(__name__)
+
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value: object) -> str:
+    """Neutralize spreadsheet formula injection (CWE-1236) on CSV text fields."""
+    text = str(value if value is not None else "")
+    if text and text[0] in _CSV_FORMULA_PREFIXES:
+        return "'" + text
+    return text
 
 
 @router.post("/import/xlsx")
@@ -54,9 +66,14 @@ async def upload_and_import_xlsx(
             actor=user.email,
             replace_existing=replace_existing,
         )
+    except ValueError as exc:
+        logger.warning("XLSX validation rejected for %s: %s", user.email, exc)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
+        logger.warning("XLSX import failed for %s: %s", user.email, exc)
         raise HTTPException(
-            status_code=422, detail=f"Erro ao processar planilha .xlsx: {exc}"
+            status_code=422,
+            detail="Não foi possível processar a planilha .xlsx. Verifique se o arquivo é válido.",
         ) from exc
     return {"ok": True, "summary": summary}
 
@@ -99,7 +116,11 @@ def export_monthly_matrix_csv(
         ["TOTAL", "", "Patrimônio Líquido"] + [f"{s.get('total', 0):.2f}" for s in snapshots]
     )
     for acct in accounts:
-        row = [acct["institution"], acct.get("account_type", ""), acct.get("category", "")]
+        row = [
+            _csv_safe(acct["institution"]),
+            _csv_safe(acct.get("account_type", "")),
+            _csv_safe(acct.get("category", "")),
+        ]
         for s in snapshots:
             val = (s.get("entries") or {}).get(acct["id"])
             row.append("" if val is None else f"{val:.2f}")
